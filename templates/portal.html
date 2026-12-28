@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Portal — Magnitudo{% endblock %}
+
+{% block header_action %}
+<form method="post" action="{{ url_for('logout') }}" class="header-button">
+  <button type="submit" class="button button-dark">Sign out</button>
+</form>
+{% endblock %}
+
+{% block content %}
+<section class="container" style="padding-block: 4.5rem 6rem;">
+  <p class="eyebrow">COMPETITOR PORTAL</p>
+  <h1>Welcome, {{ user.name or user.email }}</h1>
+  <p>Signed in as <strong>{{ user.email }}</strong> ({{ user.role }}).</p>
+  <p>The proposal submission editor is the next step.</p>
+</section>
+{% endblock %}

@@ -147,46 +147,25 @@ def create_session():
     return jsonify({"ok": True, "role": role, "redirect": redirect_url})
 
 
+@app.route("/logout", methods=["POST"])
 @app.route("/api/auth/logout", methods=["POST"])
 def logout():
     session.clear()
+    if request.path == "/logout":
+        return redirect(url_for("home"))
     return jsonify({"ok": True, "redirect": url_for("home")})
 
 
 @app.route("/portal")
 @login_required
 def portal():
-    user = session["user"]
-    return (
-        f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        f"<title>Portal — Magnitudo</title>"
-        f"<link rel='stylesheet' href='{url_for('static', filename='styles.css')}'></head>"
-        f"<body><main class='container' style='padding-block:4rem'>"
-        f"<p class='eyebrow'>COMPETITOR PORTAL</p>"
-        f"<h1>Welcome, {user.get('name') or user.get('email')}</h1>"
-        f"<p>Signed in as <strong>{user.get('email')}</strong> ({user.get('role')}).</p>"
-        f"<p>The proposal submission editor is the next step.</p>"
-        f"<button class='button button-dark' onclick=\"fetch('/api/auth/logout',{{method:'POST'}}).then(()=>location='/')\">Sign out</button>"
-        f"</main></body></html>"
-    )
+    return render_template("portal.html", user=session["user"])
 
 
 @app.route("/admin")
 @admin_required
 def admin_dashboard():
-    user = session["user"]
-    return (
-        f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        f"<title>Admin — Magnitudo</title>"
-        f"<link rel='stylesheet' href='{url_for('static', filename='styles.css')}'></head>"
-        f"<body><main class='container' style='padding-block:4rem'>"
-        f"<p class='eyebrow'>ADMIN CONSOLE</p>"
-        f"<h1>Admin Dashboard</h1>"
-        f"<p>Signed in as <strong>{user.get('email')}</strong>.</p>"
-        f"<p>User directory and proposal grading view will live here.</p>"
-        f"<button class='button button-dark' onclick=\"fetch('/api/auth/logout',{{method:'POST'}}).then(()=>location='/')\">Sign out</button>"
-        f"</main></body></html>"
-    )
+    return render_template("admin.html", user=session["user"])
 
 
 if __name__ == "__main__":

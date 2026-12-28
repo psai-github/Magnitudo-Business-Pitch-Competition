@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Admin — Magnitudo{% endblock %}
+
+{% block header_action %}
+<form method="post" action="{{ url_for('logout') }}" class="header-button">
+  <button type="submit" class="button button-dark">Sign out</button>
+</form>
+{% endblock %}
+
+{% block content %}
+<section class="container" style="padding-block: 4.5rem 6rem;">
+  <p class="eyebrow">ADMIN CONSOLE</p>
+  <h1>Admin Dashboard</h1>
+  <p>Signed in as <strong>{{ user.email }}</strong>.</p>
+  <p>User directory and proposal grading view will live here.</p>
+</section>
+{% endblock %}
