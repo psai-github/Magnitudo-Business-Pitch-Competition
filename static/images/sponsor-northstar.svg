@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 72" role="img" aria-labelledby="title">
+  <title id="title">Northstar placeholder logo</title>
+  <g fill="none" stroke="#49392c" stroke-width="3">
+    <path d="M30 10 36 29 56 36 36 43 30 62 24 43 4 36 24 29Z"/>
+  </g>
+  <text x="70" y="44" fill="#49392c" font-family="Arial, sans-serif" font-size="24" font-weight="700">NORTHSTAR</text>
+</svg>

@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import os
 import secrets
 from functools import wraps
@@ -170,3 +171,17 @@ def admin_dashboard():
 
 if __name__ == "__main__":
     app.run(debug=not is_production)
+=======
+from flask import Flask, render_template
+
+app = Flask(__name__)
+
+
+@app.route('/')
+def home():
+    return render_template('index.html')
+
+
+if __name__ == '__main__':
+    app.run(debug=True, port=5050)
+>>>>>>> d60d722 (Initial website + signup)

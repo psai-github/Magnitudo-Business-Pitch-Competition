@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta
+    name="description"
+    content="Magnitudo is a business pitch competition where high school students turn ambitious ideas into compelling ventures."
+  >
+  <title>Magnitudo — High School Business Pitch Competition</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=DM+Serif+Display&display=swap"
+  >
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
+
+<body>
+  <main class="site-shell">
+    <!-- Hero -->
+    <section class="hero panel" id="home">
+      <nav class="nav" aria-label="Main navigation">
+        <a class="brand" href="#home">
+    
+          Magnitudo
+        </a>
+
+        <!-- <div class="nav-links" id="navLinks">
+          <a href="#competition">Competition</a>
+          <a href="#timeline">How it works</a>
+          <a href="#criteria">Judging</a>
+          <a href="#resources">Resources</a>
+          <a href="#sponsors">Sponsors</a>
+        </div> -->
+
+        <div class="nav-actions">
+          <button class="button outline sponsor-trigger">Become a sponsor</button>
+          <button class="button submit-trigger">
+           
+            Submit pitch
+          </button>
+        </div>
+
+        <button
+          class="menu-toggle"
+          id="menuToggle"
+          aria-label="Toggle menu"
+          aria-expanded="false"
+        >☰</button>
+      </nav>
+
+      <div class="hero-content">
+
+
+        <h1>Magnitudo<br>Pitch Competition</h1>
+        <p>Greatness starts here.</p>
+
+        <div class="hero-actions">
+          <button class="button submit-trigger">Submit your pitch</button>
+      
+        </div>
+      </div>
+
+      <section class="hero-sponsors" aria-label="Competition sponsors">
+        <div class="sponsor-logo-row">
+          <img src="{{ url_for('static', filename='images/sponsor-northstar.svg') }}" alt="Northstar">
+          <img src="{{ url_for('static', filename='images/sponsor-vertex.svg') }}" alt="Vertex Labs">
+          <img src="{{ url_for('static', filename='images/sponsor-arc.svg') }}" alt="Arc Ventures">
+          <img src="{{ url_for('static', filename='images/sponsor-foundry.svg') }}" alt="Foundry">
+          <img src="{{ url_for('static', filename='images/sponsor-summit.svg') }}" alt="Summit Company">
+          <img src="{{ url_for('static', filename='images/sponsor-brightside.svg') }}" alt="Brightside">
+        </div>
+      </section>
+
+      <div class="hero-meta">
+        <div class="hero-deadline">
+          <span class="hero-meta-label">Submission deadline</span>
+          <strong>May 1st</strong>
+        </div>
+
+        <div
+          class="hero-countdown"
+          role="timer"
+          aria-label="Time remaining until the May 1st submission deadline"
+        >
+          <div class="countdown-unit">
+            <strong id="countdownDays">000</strong>
+            <span>Days</span>
+          </div>
+          <div class="countdown-unit">
+            <strong id="countdownHours">00</strong>
+            <span>Hours</span>
+          </div>
+          <div class="countdown-unit">
+            <strong id="countdownMinutes">00</strong>
+            <span>Minutes</span>
+          </div>
+          <div class="countdown-unit">
+            <strong id="countdownSeconds">00</strong>
+            <span>Seconds</span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- Pitch submission modal -->
+  <div
+    class="modal"
+    id="submitModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="submitTitle"
+  >
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="submitTitle">Start your pitch.</h2>
+          <p class="body-copy">
+            For now, this form previews the first-round submission experience.
+            Full student accounts are coming next.
+          </p>
+        </div>
+        <button class="close-modal" data-close="submitModal" aria-label="Close">✕</button>
+      </div>
+
+      <form class="action-form">
+        <div class="form-grid">
+          <label class="field">First name<input type="text" required></label>
+          <label class="field">Last name<input type="text" required></label>
+          <label class="field full">School email<input type="email" required></label>
+          <label class="field full">
+            Pitch title
+            <input type="text" placeholder="You can change this later" required>
+          </label>
+          <label class="field">
+            Grade
+            <select>
+              <option>9th grade</option>
+              <option>10th grade</option>
+              <option>11th grade</option>
+              <option>12th grade</option>
+            </select>
+          </label>
+          <label class="field">
+            Team size
+            <select>
+              <option>Solo founder</option>
+              <option>2 students</option>
+              <option>3 students</option>
+              <option>4+ students</option>
+            </select>
+          </label>
+          <div class="field full">
+            <button class="button" type="submit">
+          
+              Create draft submission
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <div class="success">
+        <div class="check">✓</div>
+        <h2>Draft started.</h2>
+        <p>This UI is ready to connect to student accounts and submission storage.</p>
+      </div>
+    </div>
+  </div>
+
+
+  <div
+    class="modal"
+    id="sponsorModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="sponsorTitle"
+  >
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="sponsorTitle">Sponsorship Inquiry</h2>
+          <p class="body-copy">
+            Tell us about your organization and how you would like to partner
+            with Magnitudo.
+          </p>
+        </div>
+        <button class="close-modal" data-close="sponsorModal" aria-label="Close">✕</button>
+      </div>
+
+       <form id="sponsorForm" action="https://formspree.io/f/xkjbqaky" method="POST">
+        <div class="form-grid">
+            <label class="field">Your name<input type="text" name="name" required></label>
+            <label class="field">Organization<input type="text" name="organization" required></label>
+            <label class="field full">Work email<input type="email" name="email" required></label>
+            <label class="field full">
+            Partnership interest
+            <select name="partnership_interest">
+                <option value="Financial sponsorship">Financial sponsorship</option>
+                <option value="In-kind support">In-kind support</option>
+                <option value="Judging or mentorship">Judging or mentorship</option>
+                <option value="Other partnership">Other partnership</option>
+            </select>
+            </label>
+            <label class="field full">
+            How would you like to help?
+            <textarea name="message" rows="4"></textarea>
+            </label>
+            <div class="field full">
+            <button class="button" type="submit">
+                Send sponsor inquiry
+            </button>
+            </div>
+        </div>
+        </form>
+
+
+      <div class="success">
+        <div class="check">✓</div>
+        <h2>Thank you</h2>
+        <p>Your sponsorship inquiry has been received. Keep an eye on your email for further communication.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  <script>
+  const sponsorForm = document.getElementById('sponsorForm');
+  const sponsorModal = document.getElementById('sponsorModal');
+
+  sponsorForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = sponsorForm.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = 'Sending...';
+
+    try {
+      const response = await fetch(sponsorForm.action, {
+        method: 'POST',
+        body: new FormData(sponsorForm),
+        headers: { 'Accept': 'application/json' }
+      });
+
+      if (response.ok) {
+        sponsorForm.style.display = 'none';
+        sponsorModal.querySelector('.success').style.display = 'block';
+        sponsorForm.reset();
+      } else {
+        alert('There was a problem submitting your inquiry. Please try again.');
+      }
+    } catch (error) {
+      alert('Network error. Please check your connection and try again.');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send sponsor inquiry';
+    }
+  });
+</script>
+
+</body>
+</html>
