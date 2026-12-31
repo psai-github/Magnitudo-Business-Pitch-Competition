@@ -146,7 +146,7 @@ verifyCodeBtn?.addEventListener("click", async () => {
     lastSignupPayload = null;
     signupChallenge = "";
     modal.querySelector(".success").style.display = "block";
-    window.location.href = body.redirect || "/portal";
+    window.location.replace(body.redirect || "/");
   } catch (err) {
     showError(verifyErrorEl, err.message || "Could not verify code.");
   } finally {

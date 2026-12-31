@@ -189,6 +189,10 @@ def add_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.endpoint in {"home", "auth_page", "portal", "admin_dashboard", "sponsors_page"}:
+        # These pages depend on the signed-in session. Don't reuse a previous
+        # guest homepage or another account's dashboard from the browser cache.
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -232,7 +236,7 @@ def admin_required(view):
         if not user:
             return redirect(url_for("auth_page", mode="signin"))
         if user.get("role") != "admin":
-            return redirect(url_for("portal"))
+            return redirect(url_for("home"))
         return view(*args, **kwargs)
 
     return wrapped
@@ -240,14 +244,17 @@ def admin_required(view):
 
 @app.route("/")
 def home():
+    user = session.get("user")
+    if user:
+        template = "admin.html" if user.get("role") == "admin" else "portal.html"
+        return render_template(template, user=user)
     return render_template("index.html", firebase_config=get_firebase_client_config())
 
 
 @app.route("/login")
 def auth_page():
     if session.get("user"):
-        target = "admin_dashboard" if session["user"].get("role") == "admin" else "portal"
-        return redirect(url_for(target))
+        return redirect(url_for("home"))
 
     mode = request.args.get("mode")
     if not mode:
@@ -339,6 +346,8 @@ def _claim_signup(transaction, ref, challenge, code, now):
 
 @app.route("/api/auth/send-signup-code", methods=["POST"])
 def send_signup_code():
+    if session.get("user"):
+        return jsonify({"error": "You're already signed in. Go to My Account."}), 409
     if not firebase_admin_ready or db is None:
         return jsonify({"error": "Server Firebase is not configured."}), 503
 
@@ -398,6 +407,8 @@ def send_signup_code():
 
 @app.route("/api/auth/verify-signup-code", methods=["POST"])
 def verify_signup_code():
+    if session.get("user"):
+        return jsonify({"error": "You're already signed in. Go to My Account."}), 409
     if not firebase_admin_ready or db is None:
         return jsonify({"error": "Server Firebase is not configured."}), 503
 
@@ -469,7 +480,7 @@ def verify_signup_code():
         "email_verified": True,
         "role": "participant",
     }
-    return jsonify({"ok": True, "redirect": url_for("portal")})
+    return jsonify({"ok": True, "redirect": url_for("home")})
 
 
 @app.route("/api/auth/session", methods=["POST"])
@@ -513,8 +524,7 @@ def create_session():
         "role": role,
     }
 
-    redirect_url = url_for("admin_dashboard") if role == "admin" else url_for("portal")
-    return jsonify({"ok": True, "role": role, "redirect": redirect_url})
+    return jsonify({"ok": True, "role": role, "redirect": url_for("home")})
 
 
 @app.route("/api/pitch", methods=["GET"])
@@ -861,8 +871,8 @@ def delete_pitch():
     return jsonify({"ok": True})
 
 
-@app.route("/logout", methods=["POST"])
 @app.route("/api/auth/logout", methods=["POST"])
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     if request.path == "/logout":
@@ -1070,13 +1080,13 @@ def sponsors_page():
 @app.route("/portal")
 @login_required
 def portal():
-    return render_template("portal.html", user=session["user"])
+    return redirect(url_for("home"))
 
 
 @app.route("/admin")
 @admin_required
 def admin_dashboard():
-    return render_template("admin.html", user=session["user"])
+    return redirect(url_for("home"))
 
 
 if __name__ == "__main__":

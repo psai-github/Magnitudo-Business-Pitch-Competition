@@ -40,7 +40,7 @@
               <span aria-hidden="true">▾</span>
             </button>
             <div class="nav-account-dropdown" id="accountDropdown" role="menu" hidden>
-              <a class="nav-account-item" href="{{ url_for('portal') }}" role="menuitem">Account</a>
+              <a class="nav-account-item" href="{{ url_for('home') }}" role="menuitem">My Account</a>
               <form action="{{ url_for('logout') }}" method="POST">
                 <button class="nav-account-item nav-account-logout" type="submit" role="menuitem">Log Out</button>
               </form>
