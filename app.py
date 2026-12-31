@@ -60,6 +60,40 @@ def is_firebase_client_configured():
 
 
 def send_email(to_email, subject, body):
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = (os.getenv("BREVO_SENDER_EMAIL") or os.getenv("SMTP_USER") or "").strip()
+    sender_name = os.getenv("BREVO_SENDER_NAME", "Magnitudo").strip()
+
+    if brevo_key:
+        if not sender_email:
+            raise RuntimeError("Set BREVO_SENDER_EMAIL (your verified sender email in Brevo).")
+        payload = json.dumps(
+            {
+                "sender": {"name": sender_name, "email": sender_email},
+                "to": [{"email": to_email}],
+                "subject": subject,
+                "textContent": body,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=payload,
+            headers={
+                "api-key": brevo_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "Magnitudo/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp.read()
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"Brevo error ({exc.code}): {err_body}") from exc
+        return
+
     resend_key = os.getenv("RESEND_API_KEY", "").strip()
     sender = os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER") or "Magnitudo <onboarding@resend.dev>"
 
