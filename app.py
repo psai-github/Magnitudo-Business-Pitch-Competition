@@ -1,12 +1,16 @@
 import hashlib
+import hmac
 import json
+import logging
 import os
 import secrets
 import smtplib
+import ssl
 import time
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
+from email.utils import parseaddr
 from functools import wraps
 
 from dotenv import load_dotenv
@@ -34,6 +38,7 @@ except Exception as exc:
 
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.logger.setLevel(logging.INFO)
 
 is_production = os.getenv("FLASK_ENV") == "production"
 app.config.update(
@@ -61,12 +66,20 @@ def is_firebase_client_configured():
 
 def send_email(to_email, subject, body):
     brevo_key = os.getenv("BREVO_API_KEY", "").strip()
-    sender_email = (os.getenv("BREVO_SENDER_EMAIL") or os.getenv("SMTP_USER") or "").strip()
+    sender_email = parseaddr(
+        os.getenv("BREVO_SENDER_EMAIL") or os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER") or ""
+    )[1]
     sender_name = os.getenv("BREVO_SENDER_NAME", "Magnitudo").strip()
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    provider = os.getenv("EMAIL_PROVIDER", "").strip().lower() or (
+        "brevo" if brevo_key else "resend" if resend_key else "smtp"
+    )
 
-    if brevo_key:
-        if not sender_email:
-            raise RuntimeError("Set BREVO_SENDER_EMAIL (your verified sender email in Brevo).")
+    if provider == "brevo":
+        if not brevo_key or not sender_email:
+            raise RuntimeError("Set BREVO_API_KEY and a verified BREVO_SENDER_EMAIL.")
+        if not os.getenv("BREVO_SENDER_EMAIL", "").strip():
+            app.logger.warning("BREVO_SENDER_EMAIL is not set; using the existing sender configuration. Verify that address in Brevo.")
         payload = json.dumps(
             {
                 "sender": {"name": sender_name, "email": sender_email},
@@ -87,17 +100,22 @@ def send_email(to_email, subject, body):
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                resp.read()
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                result = json.loads(resp.read())
+                if resp.status != 201 or not result.get("messageId"):
+                    raise RuntimeError("Brevo did not return a transactional message ID.")
+                app.logger.info("Brevo accepted transactional email: %s", result["messageId"])
         except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"Brevo error ({exc.code}): {err_body}") from exc
+            # Keep provider diagnostics in Render logs, not in the public signup form.
+            err_body = exc.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"Brevo HTTP {exc.code}: {err_body}") from exc
         return
 
-    resend_key = os.getenv("RESEND_API_KEY", "").strip()
     sender = os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER") or "Magnitudo <onboarding@resend.dev>"
 
-    if resend_key:
+    if provider == "resend":
+        if not resend_key:
+            raise RuntimeError("Set RESEND_API_KEY.")
         payload = json.dumps(
             {
                 "from": sender,
@@ -124,6 +142,8 @@ def send_email(to_email, subject, body):
             raise RuntimeError(f"Resend error ({exc.code}): {err_body}") from exc
         return
 
+    if provider != "smtp":
+        raise RuntimeError("EMAIL_PROVIDER must be brevo, resend or smtp.")
     host = os.getenv("SMTP_HOST", "smtp.gmail.com")
     port = int(os.getenv("SMTP_PORT", "587"))
     user = os.getenv("SMTP_USER", "")
@@ -131,7 +151,7 @@ def send_email(to_email, subject, body):
 
     if not user or not password:
         raise RuntimeError(
-            "Email is not configured yet. Add RESEND_API_KEY (recommended) or SMTP credentials."
+            "Email is not configured yet. Add BREVO_API_KEY or SMTP credentials."
         )
 
     msg = EmailMessage()
@@ -140,8 +160,14 @@ def send_email(to_email, subject, body):
     msg["To"] = to_email
     msg.set_content(body)
 
-    with smtplib.SMTP(host, port, timeout=10) as smtp:
-        smtp.starttls()
+    tls = ssl.create_default_context()
+    connection = (
+        smtplib.SMTP_SSL(host, port, timeout=10, context=tls)
+        if port == 465 else smtplib.SMTP(host, port, timeout=10)
+    )
+    with connection as smtp:
+        if port != 465:
+            smtp.starttls(context=tls)
         smtp.login(user, password)
         smtp.send_message(msg)
 
@@ -237,6 +263,80 @@ def auth_page():
     )
 
 
+# Signup codes are kept in Firestore, but passwords are never stored there.
+# Firebase Auth accounts are created only after the user proves email ownership.
+SIGNUP_CODE_TTL = 600
+SIGNUP_RESEND_DELAY = 30
+SIGNUP_MAX_ATTEMPTS = 5
+
+
+class SignupError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def _signup_user(email):
+    try:
+        return firebase_auth.get_user_by_email(email)
+    except firebase_auth.UserNotFoundError:
+        return None
+
+
+def _check_pending_user(user, pending):
+    if user is None:
+        return
+    # Only recover a disabled, unverified account that belongs to a known
+    # unfinished signup. Never enable an existing verified or suspended user.
+    if not user.disabled or user.email_verified or pending.get("uid") != user.uid:
+        raise SignupError("An account with this email already exists. Please sign in.", 409)
+    profile = db.collection("users").document(user.uid).get()
+    if profile.exists and not (profile.to_dict() or {}).get("signupPending"):
+        raise SignupError("An account with this email already exists. Please contact support.", 409)
+
+
+def _signup_transaction(fn, *args):
+    return firestore.transactional(fn)(db.transaction(), *args)
+
+
+def _reserve_signup(transaction, ref, user, fields, now):
+    snap = ref.get(transaction=transaction)
+    old = (snap.to_dict() or {}) if snap.exists else {}
+    _check_pending_user(user, old)
+    if old.get("status") == "verifying" and now < old.get("claimedAt", 0) + 300:
+        raise SignupError("Verification is in progress. Please wait and try again.", 409)
+    if now < old.get("requestedAt", 0) + SIGNUP_RESEND_DELAY:
+        raise SignupError("Please wait 30 seconds before requesting another code.", 429)
+    fields["uid"] = user.uid if user else secrets.token_hex(20)
+    transaction.set(ref, fields)
+
+
+def _update_signup(transaction, ref, challenge, updates):
+    snap = ref.get(transaction=transaction)
+    pending = (snap.to_dict() or {}) if snap.exists else {}
+    if pending.get("challenge") != challenge:
+        return False
+    transaction.update(ref, updates)
+    return True
+
+
+def _claim_signup(transaction, ref, challenge, code, now):
+    snap = ref.get(transaction=transaction)
+    pending = (snap.to_dict() or {}) if snap.exists else {}
+    if pending.get("challenge") != challenge or pending.get("status") != "sent":
+        return None, "No active verification found. Please request a new code."
+    if now >= pending.get("expiresAt", 0):
+        return None, "Verification code expired. Please request a new one."
+    attempts = pending.get("attempts", 0)
+    if attempts >= SIGNUP_MAX_ATTEMPTS:
+        return None, "Too many incorrect attempts. Please request a new code."
+    if not hmac.compare_digest(_hash_value(challenge + code), pending.get("codeHash", "")):
+        transaction.update(ref, {"attempts": attempts + 1})
+        return None, "Invalid verification code."
+    transaction.update(ref, {"status": "verifying", "claimedAt": now})
+    return pending, None
+
+
 @app.route("/api/auth/send-signup-code", methods=["POST"])
 def send_signup_code():
     if not firebase_admin_ready or db is None:
@@ -248,43 +348,34 @@ def send_signup_code():
     email = str(data.get("email") or "").strip().lower()
     password = str(data.get("password") or "")
     grade = str(data.get("grade") or "").strip()
-
     if not first_name or not last_name or not email or "@" not in email:
         return jsonify({"error": "Please fill in your name and a valid email."}), 400
     if len(password) < 8:
         return jsonify({"error": "Password must be at least 8 characters."}), 400
 
-    try:
-        firebase_auth.get_user_by_email(email)
-        return jsonify({"error": "An account with this email already exists."}), 409
-    except firebase_auth.UserNotFoundError:
-        pass
-
-    display_name = f"{first_name} {last_name}".strip()
-    try:
-        user_record = firebase_auth.create_user(
-            email=email,
-            password=password,
-            display_name=display_name,
-            email_verified=False,
-            disabled=True,
-        )
-    except Exception as exc:
-        return jsonify({"error": f"Could not start signup: {exc}"}), 400
-
+    now = int(time.time())
     code = _generate_code()
-    expires_at = int(time.time()) + 600  # 10 minutes
-    db.collection("signup_codes").document(_email_doc_id(email)).set(
-        {
-            "uid": user_record.uid,
-            "email": email,
-            "firstName": first_name,
-            "lastName": last_name,
-            "grade": grade,
-            "codeHash": _hash_value(code),
-            "expiresAt": expires_at,
-        }
-    )
+    challenge = secrets.token_urlsafe(32)
+    ref = db.collection("signup_codes").document(_email_doc_id(email))
+    fields = {
+        "email": email,
+        "firstName": first_name,
+        "lastName": last_name,
+        "grade": grade,
+        "challenge": challenge,
+        "codeHash": _hash_value(challenge + code),
+        "expiresAt": now + SIGNUP_CODE_TTL,
+        "requestedAt": now,
+        "attempts": 0,
+        "status": "sending",
+    }
+    try:
+        _signup_transaction(_reserve_signup, ref, _signup_user(email), fields, now)
+    except SignupError as exc:
+        return jsonify({"error": str(exc)}), exc.status
+    except Exception:
+        app.logger.exception("Could not reserve signup verification")
+        return jsonify({"error": "Could not start signup. Please try again."}), 503
 
     try:
         send_email(
@@ -292,10 +383,17 @@ def send_signup_code():
             "Your Magnitudo verification code",
             f"Hi {first_name},\n\nYour Magnitudo verification code is: {code}\n\nThis code expires in 10 minutes.",
         )
+        if not _signup_transaction(_update_signup, ref, challenge, {"status": "sent"}):
+            raise RuntimeError("Signup request was superseded.")
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        app.logger.error("Signup email failed: %s", exc)
+        try:
+            _signup_transaction(_update_signup, ref, challenge, {"status": "failed", "codeHash": ""})
+        except Exception:
+            app.logger.exception("Could not mark signup email as failed")
+        return jsonify({"error": "We couldn't send your verification email. Please try again in 30 seconds."}), 502
 
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "challenge": challenge})
 
 
 @app.route("/api/auth/verify-signup-code", methods=["POST"])
@@ -306,32 +404,37 @@ def verify_signup_code():
     data = request.get_json(silent=True) or {}
     email = str(data.get("email") or "").strip().lower()
     code = str(data.get("code") or "").strip()
+    challenge = str(data.get("challenge") or "")
+    password = str(data.get("password") or "")
+    if not email or not challenge or len(code) != 6 or not code.isascii() or not code.isdigit():
+        return jsonify({"error": "Enter the 6-digit verification code or request a new one."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
 
-    if not email or not code:
-        return jsonify({"error": "Email and verification code are required."}), 400
-
-    doc_ref = db.collection("signup_codes").document(_email_doc_id(email))
-    snap = doc_ref.get()
-    if not snap.exists:
-        return jsonify({"error": "No pending verification found for this email."}), 400
-
-    pending = snap.to_dict()
-    if int(time.time()) > int(pending.get("expiresAt", 0)):
-        doc_ref.delete()
-        return jsonify({"error": "Verification code expired. Please request a new one."}), 400
-
-    if _hash_value(code) != pending.get("codeHash"):
-        return jsonify({"error": "Invalid verification code."}), 400
-
-    display_name = f"{pending['firstName']} {pending['lastName']}".strip()
-    uid = pending.get("uid")
+    ref = db.collection("signup_codes").document(_email_doc_id(email))
     try:
-        firebase_auth.update_user(uid, email_verified=True, disabled=False)
-    except Exception as exc:
-        return jsonify({"error": f"Could not verify account: {exc}"}), 400
+        pending, error = _signup_transaction(_claim_signup, ref, challenge, code, int(time.time()))
+    except Exception:
+        app.logger.exception("Could not check signup verification")
+        return jsonify({"error": "Could not verify account. Please try again."}), 503
+    if error:
+        return jsonify({"error": error}), 400
 
-    db.collection("users").document(uid).set(
-        {
+    uid = pending["uid"]
+    display_name = f"{pending['firstName']} {pending['lastName']}".strip()
+    profile_ref = db.collection("users").document(uid)
+    try:
+        existing = _signup_user(email)
+        _check_pending_user(existing, pending)
+        if existing is None:
+            firebase_auth.create_user(uid=uid, email=email, password=password,
+                                      display_name=display_name, email_verified=False, disabled=True)
+        else:
+            # A legacy pending account may have been created with a different
+            # password. Replace it only after successful email verification.
+            firebase_auth.update_user(uid, password=password, display_name=display_name)
+
+        profile_ref.set({
             "uid": uid,
             "firstName": pending["firstName"],
             "lastName": pending["lastName"],
@@ -341,10 +444,23 @@ def verify_signup_code():
             "role": "participant",
             "pitchId": None,
             "createdAt": firestore.SERVER_TIMESTAMP,
-        }
-    )
-    doc_ref.delete()
+            "signupPending": True,
+        })
+        firebase_auth.update_user(uid, email_verified=True, disabled=False)
+    except Exception as exc:
+        app.logger.error("Could not complete verified signup: %s", exc)
+        try:
+            _signup_transaction(_update_signup, ref, challenge, {"status": "sent"})
+        except Exception:
+            app.logger.exception("Could not reopen signup verification")
+        return jsonify({"error": "Could not create account. Please try verifying again."}), 503
 
+    # Failure to remove temporary metadata must not prevent a verified user from signing in.
+    try:
+        profile_ref.update({"signupPending": firestore.DELETE_FIELD})
+        ref.delete()
+    except Exception:
+        app.logger.exception("Could not clean up completed signup metadata")
     session.clear()
     session["user"] = {
         "uid": uid,

@@ -12,6 +12,7 @@ const backBtn = document.getElementById("backToStep1Btn");
 const codeInput = document.getElementById("verificationCode");
 
 let pendingEmail = "";
+let signupChallenge = "";
 let lastSignupPayload = null;
 
 function showError(el, msg) {
@@ -45,8 +46,10 @@ form?.addEventListener("submit", async (e) => {
     if (!res.ok) {
       throw new Error(body.error || "Could not send verification code.");
     }
+    if (!body.challenge) throw new Error("Please refresh the page and try again.");
 
     pendingEmail = payload.email;
+    signupChallenge = body.challenge;
     lastSignupPayload = payload;
     step1.hidden = true;
     step2.hidden = false;
@@ -63,6 +66,9 @@ form?.addEventListener("submit", async (e) => {
 
 backBtn?.addEventListener("click", () => {
   verifyErrorEl.hidden = true;
+  signupChallenge = "";
+  lastSignupPayload = null;
+  codeInput.value = "";
   step2.hidden = true;
   step1.hidden = false;
   subtitle.textContent = "Sign up with your email and we will send you a 6-digit verification code.";
@@ -72,6 +78,8 @@ resendCodeBtn?.addEventListener("click", async () => {
   if (!lastSignupPayload) return;
   verifyErrorEl.hidden = true;
   resendCodeBtn.disabled = true;
+  verifyCodeBtn.disabled = true;
+  backBtn.disabled = true;
   resendCodeBtn.textContent = "Sending...";
   try {
     const res = await fetch("/api/auth/send-signup-code", {
@@ -81,11 +89,16 @@ resendCodeBtn?.addEventListener("click", async () => {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || "Could not resend code.");
+    if (!body.challenge) throw new Error("Please refresh the page and try again.");
+    signupChallenge = body.challenge;
+    codeInput.value = "";
     subtitle.textContent = `A new 6-digit code was sent to ${pendingEmail}.`;
   } catch (err) {
     showError(verifyErrorEl, err.message || "Could not resend code.");
   } finally {
     resendCodeBtn.disabled = false;
+    verifyCodeBtn.disabled = false;
+    backBtn.disabled = false;
     resendCodeBtn.textContent = "Resend code";
   }
 });
@@ -93,18 +106,28 @@ resendCodeBtn?.addEventListener("click", async () => {
 verifyCodeBtn?.addEventListener("click", async () => {
   verifyErrorEl.hidden = true;
   const code = String(codeInput.value || "").trim();
-  if (!code) {
+  if (!/^\d{6}$/.test(code)) {
     return showError(verifyErrorEl, "Enter the 6-digit verification code.");
+  }
+  if (!signupChallenge || !lastSignupPayload) {
+    return showError(verifyErrorEl, "Please request a new verification code.");
   }
 
   verifyCodeBtn.disabled = true;
+  resendCodeBtn.disabled = true;
+  backBtn.disabled = true;
   verifyCodeBtn.textContent = "Verifying...";
 
   try {
     const res = await fetch("/api/auth/verify-signup-code", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: pendingEmail, code }),
+      body: JSON.stringify({
+        email: pendingEmail,
+        code,
+        challenge: signupChallenge,
+        password: lastSignupPayload.password,
+      }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -112,12 +135,16 @@ verifyCodeBtn?.addEventListener("click", async () => {
     }
 
     form.hidden = true;
+    lastSignupPayload = null;
+    signupChallenge = "";
     modal.querySelector(".success").style.display = "block";
     window.location.href = body.redirect || "/portal";
   } catch (err) {
     showError(verifyErrorEl, err.message || "Could not verify code.");
   } finally {
     verifyCodeBtn.disabled = false;
+    resendCodeBtn.disabled = false;
+    backBtn.disabled = false;
     verifyCodeBtn.textContent = "Verify & create account";
   }
 });
