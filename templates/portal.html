@@ -412,8 +412,11 @@
       qModel.value = pitch.questions?.model || "";
       deckUrlInput.value = pitch.deckUrl || "";
 
-      deletePitchBtn.hidden = !pitch.isOwner;
-      leavePitchBtn.hidden = pitch.isOwner;
+      const isOwner = pitch.isOwner === true;
+      deletePitchBtn.hidden = !isOwner;
+      deletePitchBtn.disabled = !isOwner;
+      leavePitchBtn.hidden = isOwner;
+      leavePitchBtn.disabled = isOwner;
       teamAddRow.hidden = !pitch.isOwner || isSubmitted;
 
       // Render team members
@@ -784,7 +787,7 @@
     const deletePitchError = document.getElementById("deletePitchError");
 
     deletePitchBtn.addEventListener("click", () => {
-      if (!currentPitch) return;
+      if (currentPitch?.isOwner !== true) return;
       deletePitchError.hidden = true;
       deletePitchNameHint.textContent = currentPitch.title || "Untitled Pitch";
       deletePitchConfirmInput.value = "";
@@ -796,12 +799,12 @@
 
     deletePitchConfirmInput.addEventListener("input", () => {
       const expected = (currentPitch?.title || "Untitled Pitch").trim();
-      confirmDeletePitchBtn.disabled = deletePitchConfirmInput.value.trim() !== expected;
+      confirmDeletePitchBtn.disabled = currentPitch?.isOwner !== true || deletePitchConfirmInput.value.trim() !== expected;
     });
 
     document.getElementById("deletePitchForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!currentPitch) return;
+      if (currentPitch?.isOwner !== true) return;
       deletePitchError.hidden = true;
       const res = await fetch("/api/pitch", { method: "DELETE" });
       const body = await res.json().catch(() => ({}));

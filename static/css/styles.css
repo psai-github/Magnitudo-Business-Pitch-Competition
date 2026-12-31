@@ -130,6 +130,11 @@ a {
   box-shadow:0 10px 24px rgba(73,57,44,.26)
 }
 
+/* Button display styles must not override permission-based visibility. */
+.button[hidden] {
+  display:none;
+}
+
 .button.light {
   background:white;
   color:var(--brown)
