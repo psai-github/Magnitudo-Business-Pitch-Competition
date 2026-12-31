@@ -78,6 +78,7 @@ def send_email(to_email, subject, body):
             headers={
                 "Authorization": f"Bearer {resend_key}",
                 "Content-Type": "application/json",
+                "User-Agent": "Magnitudo/1.0",
             },
             method="POST",
         )
