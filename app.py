@@ -1,8 +1,11 @@
 import hashlib
+import json
 import os
 import secrets
 import smtplib
 import time
+import urllib.error
+import urllib.request
 from email.message import EmailMessage
 from functools import wraps
 
@@ -57,15 +60,43 @@ def is_firebase_client_configured():
 
 
 def send_email(to_email, subject, body):
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    sender = os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER") or "Magnitudo <onboarding@resend.dev>"
+
+    if resend_key:
+        payload = json.dumps(
+            {
+                "from": sender,
+                "to": [to_email],
+                "subject": subject,
+                "text": body,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {resend_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp.read()
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"Resend error ({exc.code}): {err_body}") from exc
+        return
+
     host = os.getenv("SMTP_HOST", "smtp.gmail.com")
     port = int(os.getenv("SMTP_PORT", "587"))
     user = os.getenv("SMTP_USER", "")
     password = os.getenv("SMTP_PASSWORD", "")
-    sender = os.getenv("EMAIL_FROM") or user
 
     if not user or not password:
         raise RuntimeError(
-            "Email is not configured yet. Add SMTP_USER and SMTP_PASSWORD (Gmail App Password) to .env."
+            "Email is not configured yet. Add RESEND_API_KEY (recommended) or SMTP credentials."
         )
 
     msg = EmailMessage()
@@ -74,7 +105,7 @@ def send_email(to_email, subject, body):
     msg["To"] = to_email
     msg.set_content(body)
 
-    with smtplib.SMTP(host, port) as smtp:
+    with smtplib.SMTP(host, port, timeout=10) as smtp:
         smtp.starttls()
         smtp.login(user, password)
         smtp.send_message(msg)
