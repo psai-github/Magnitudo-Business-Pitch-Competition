@@ -5,6 +5,7 @@ const step2 = document.getElementById("signupStep2");
 const subtitle = document.getElementById("submitSubtitle");
 const errorEl = document.getElementById("submitError");
 const verifyErrorEl = document.getElementById("verifyError");
+const sentMessage = document.getElementById("verificationSent");
 const sendCodeBtn = document.getElementById("sendCodeBtn");
 const verifyCodeBtn = document.getElementById("verifyCodeBtn");
 const resendCodeBtn = document.getElementById("resendCodeBtn");
@@ -23,6 +24,7 @@ function showError(el, msg) {
 form?.addEventListener("submit", async (e) => {
   e.preventDefault();
   errorEl.hidden = true;
+  sentMessage.hidden = true;
 
   const data = new FormData(form);
   const payload = {
@@ -53,6 +55,8 @@ form?.addEventListener("submit", async (e) => {
     lastSignupPayload = payload;
     step1.hidden = true;
     step2.hidden = false;
+    sentMessage.textContent = "Verification email sent successfully.";
+    sentMessage.hidden = false;
     subtitle.textContent = `Enter the 6-digit code we sent to ${pendingEmail}.`;
     step2.scrollIntoView({ behavior: "smooth", block: "center" });
     codeInput.focus({ preventScroll: true });
@@ -66,6 +70,7 @@ form?.addEventListener("submit", async (e) => {
 
 backBtn?.addEventListener("click", () => {
   verifyErrorEl.hidden = true;
+  sentMessage.hidden = true;
   signupChallenge = "";
   lastSignupPayload = null;
   codeInput.value = "";
@@ -77,6 +82,7 @@ backBtn?.addEventListener("click", () => {
 resendCodeBtn?.addEventListener("click", async () => {
   if (!lastSignupPayload) return;
   verifyErrorEl.hidden = true;
+  sentMessage.hidden = true;
   resendCodeBtn.disabled = true;
   verifyCodeBtn.disabled = true;
   backBtn.disabled = true;
@@ -93,6 +99,8 @@ resendCodeBtn?.addEventListener("click", async () => {
     signupChallenge = body.challenge;
     codeInput.value = "";
     subtitle.textContent = `A new 6-digit code was sent to ${pendingEmail}.`;
+    sentMessage.textContent = "New verification email sent successfully.";
+    sentMessage.hidden = false;
   } catch (err) {
     showError(verifyErrorEl, err.message || "Could not resend code.");
   } finally {
