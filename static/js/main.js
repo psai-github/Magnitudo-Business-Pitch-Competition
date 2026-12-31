@@ -15,6 +15,9 @@ const countdownElements = {
 };
 
 function updateCountdown() {
+  if (!countdownElements.days || !countdownElements.hours || !countdownElements.minutes || !countdownElements.seconds) {
+    return;
+  }
   const millisecondsLeft = Math.max(0, submissionDeadline - Date.now());
   const days = Math.floor(millisecondsLeft / 86_400_000);
   const hours = Math.floor((millisecondsLeft % 86_400_000) / 3_600_000);
@@ -27,8 +30,10 @@ function updateCountdown() {
   countdownElements.seconds.textContent = String(seconds).padStart(2, "0");
 }
 
-updateCountdown();
-window.setInterval(updateCountdown, 1_000);
+if (countdownElements.days) {
+  updateCountdown();
+  window.setInterval(updateCountdown, 1_000);
+}
 
 function openModal(modalId) {
   const modal = document.getElementById(modalId);
@@ -71,11 +76,6 @@ modals.forEach((modal) => {
   modal.addEventListener("click", (event) => {
     if (event.target === modal) closeModal(modal);
   });
-
-  modal.querySelector(".action-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    showFormSuccess(event.currentTarget);
-  });
 });
 
 document.addEventListener("keydown", (event) => {
@@ -83,20 +83,22 @@ document.addEventListener("keydown", (event) => {
 });
 
 // Mobile navigation.
-menuToggle.addEventListener("click", () => {
-  const isOpen = navLinks.classList.toggle("open");
+if (menuToggle && navLinks) {
+  menuToggle.addEventListener("click", () => {
+    const isOpen = navLinks.classList.toggle("open");
 
-  menuToggle.setAttribute("aria-expanded", String(isOpen));
-  menuToggle.textContent = isOpen ? "✕" : "☰";
-});
-
-navLinks.querySelectorAll("a").forEach((link) => {
-  link.addEventListener("click", () => {
-    navLinks.classList.remove("open");
-    menuToggle.setAttribute("aria-expanded", "false");
-    menuToggle.textContent = "☰";
+    menuToggle.setAttribute("aria-expanded", String(isOpen));
+    menuToggle.textContent = isOpen ? "✕" : "☰";
   });
-});
+
+  navLinks.querySelectorAll("a").forEach((link) => {
+    link.addEventListener("click", () => {
+      navLinks.classList.remove("open");
+      menuToggle.setAttribute("aria-expanded", "false");
+      menuToggle.textContent = "☰";
+    });
+  });
+}
 
 // Temporary success state for the email updates form.
 if (updatesForm) {
@@ -106,5 +108,32 @@ if (updatesForm) {
     const emailInput = updatesForm.querySelector("input");
     emailInput.value = "";
     emailInput.placeholder = "You are on the list — thank you";
+  });
+}
+
+// Account dropdown toggle for signed-in users.
+const accountToggle = document.getElementById("accountToggle");
+const accountDropdown = document.getElementById("accountDropdown");
+
+if (accountToggle && accountDropdown) {
+  accountToggle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const isOpen = accountDropdown.hidden;
+    accountDropdown.hidden = !isOpen;
+    accountToggle.setAttribute("aria-expanded", String(isOpen));
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!accountDropdown.hidden && !event.target.closest("#navAccount")) {
+      accountDropdown.hidden = true;
+      accountToggle.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !accountDropdown.hidden) {
+      accountDropdown.hidden = true;
+      accountToggle.setAttribute("aria-expanded", "false");
+    }
   });
 }

@@ -1,17 +1,336 @@
-{% extends "base.html" %}
-{% block title %}Admin — Magnitudo{% endblock %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Admin dashboard for Magnitudo Business Pitch Competition.">
+  <title>Admin Dashboard — Magnitudo</title>
 
-{% block header_action %}
-<form method="post" action="{{ url_for('logout') }}" class="header-button">
-  <button type="submit" class="button button-dark">Sign out</button>
-</form>
-{% endblock %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=DM+Serif+Display&display=swap"
+  >
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
 
-{% block content %}
-<section class="container" style="padding-block: 4.5rem 6rem;">
-  <p class="eyebrow">ADMIN CONSOLE</p>
-  <h1>Admin Dashboard</h1>
-  <p>Signed in as <strong>{{ user.email }}</strong>.</p>
-  <p>User directory and proposal grading view will live here.</p>
-</section>
-{% endblock %}
+<body>
+  <main class="site-shell">
+    <section class="hero panel portal-hero">
+      <nav class="nav" aria-label="Main navigation">
+        <a class="brand" href="{{ url_for('home') }}">Magnitudo</a>
+
+        <div class="nav-actions">
+          <div class="nav-account" id="navAccount">
+            <button
+              type="button"
+              class="button outline nav-account-toggle"
+              id="accountToggle"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="accountDropdown"
+            >
+              {{ user.name or user.email }} (Admin)
+              <span aria-hidden="true">▾</span>
+            </button>
+            <div class="nav-account-dropdown" id="accountDropdown" role="menu" hidden>
+              <a class="nav-account-item" href="{{ url_for('admin_dashboard') }}" role="menuitem">Admin Dashboard</a>
+              <form action="{{ url_for('logout') }}" method="POST">
+                <button class="nav-account-item nav-account-logout" type="submit" role="menuitem">Log Out</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <div class="portal-wrap" style="width:min(1100px,100%);">
+        <div class="portal-card portal-main-card">
+          <div class="portal-header-row">
+            <div>
+              <h1>Admin Dashboard</h1>
+              <p class="portal-card-sub">Review pitches, rank submissions, manage users, high schools, and sponsor inquiries.</p>
+            </div>
+            <button type="button" class="button outline-dark" id="refreshAdminBtn">Refresh</button>
+          </div>
+
+          <div class="admin-stats" id="adminStats"></div>
+          <p id="adminError" style="color:#b42318;margin:0 0 14px;font-size:.9rem;" hidden></p>
+
+          <div class="portal-tabs" role="tablist" aria-label="Admin sections">
+            <button type="button" class="portal-tab active" data-tab="pitches" role="tab" aria-selected="true">All Pitches</button>
+            <button type="button" class="portal-tab" data-tab="users" role="tab" aria-selected="false">Users</button>
+            <button type="button" class="portal-tab" data-tab="schools" role="tab" aria-selected="false">High Schools</button>
+            <button type="button" class="portal-tab" data-tab="inquiries" role="tab" aria-selected="false">Sponsor Inquiries</button>
+            <button type="button" class="portal-tab" data-tab="feedback" role="tab" aria-selected="false">Feedback</button>
+          </div>
+
+          <!-- All Pitches -->
+          <section class="admin-section" id="admin-pitches" role="tabpanel">
+            <div class="admin-filters" id="pitchFilters" role="group" aria-label="Filter pitches">
+              <button type="button" class="button" data-filter="all">All</button>
+              <button type="button" class="button outline-dark" data-filter="draft">In Progress</button>
+              <button type="button" class="button outline-dark" data-filter="submitted">Submitted</button>
+              <button type="button" class="button outline-dark" data-filter="deleted">Deleted</button>
+            </div>
+            <div id="pitchesList" class="admin-list"></div>
+          </section>
+
+          <!-- Users -->
+          <section class="admin-section" id="admin-users" role="tabpanel" hidden>
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Grade</th>
+                    <th>School</th>
+                    <th>Role</th>
+                    <th>Has Pitch</th>
+                  </tr>
+                </thead>
+                <tbody id="usersTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- High Schools -->
+          <section class="admin-section" id="admin-schools" role="tabpanel" hidden>
+            <div id="schoolsList" class="admin-list"></div>
+          </section>
+
+          <!-- Sponsor Inquiries -->
+          <section class="admin-section" id="admin-inquiries" role="tabpanel" hidden>
+            <div id="inquiriesList" class="admin-list"></div>
+          </section>
+
+          <!-- Competition Feedback -->
+          <section class="admin-section" id="admin-feedback" role="tabpanel" hidden>
+            <div id="feedbackList" class="admin-list"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  <script>
+    const statsEl = document.getElementById("adminStats");
+    const errorEl = document.getElementById("adminError");
+    const pitchesList = document.getElementById("pitchesList");
+    const usersBody = document.getElementById("usersTableBody");
+    const schoolsList = document.getElementById("schoolsList");
+    const inquiriesList = document.getElementById("inquiriesList");
+    const feedbackList = document.getElementById("feedbackList");
+    let allPitchesCache = [];
+    let currentPitchFilter = "all";
+
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.hidden = false;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "").replace(/[&<>"']/g, (m) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]
+      ));
+    }
+
+    async function reviewPitch(pitchId, payload) {
+      const res = await fetch(`/api/admin/pitch/${pitchId}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not update pitch.");
+      loadAdmin();
+    }
+
+    async function restorePitch(pitchId) {
+      const res = await fetch(`/api/admin/pitch/${pitchId}/restore`, { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not restore pitch.");
+      loadAdmin();
+    }
+
+    function renderPitches() {
+      const filtered = allPitchesCache.filter((p) => {
+        if (currentPitchFilter === "deleted") return p.deleted;
+        if (currentPitchFilter === "submitted") return !p.deleted && p.status === "submitted";
+        if (currentPitchFilter === "draft") return !p.deleted && p.status !== "submitted";
+        return true;
+      });
+      const sorted = [...filtered].sort((a, b) => (b.rankScore ?? -1) - (a.rankScore ?? -1));
+      if (!sorted.length) {
+        pitchesList.innerHTML = `<p class="portal-card-sub">No pitches match this filter.</p>`;
+        return;
+      }
+      pitchesList.innerHTML = sorted.map((p) => {
+        const deck = p.deckUrl ? `<a class="admin-link" href="${escapeHtml(p.deckUrl)}" target="_blank" rel="noopener">View Pitch Deck</a>` : `<span class="portal-card-sub">No deck link</span>`;
+        const deletedTag = p.deleted ? `<span class="admin-badge rejected">Deleted</span>` : "";
+        const decisionClass = p.decision === "passed" ? "passed" : p.decision === "rejected" ? "rejected" : "";
+        return `
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>${escapeHtml(p.title || "Untitled Pitch")}</h3>
+                <p class="portal-card-sub">${escapeHtml(p.category || "No category")} • Owner: ${escapeHtml(p.ownerName)} • ${p.memberCount} member(s) • ${deck}</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                ${deletedTag}
+                <span class="portal-status-badge">${escapeHtml(p.status)}</span>
+                <span class="admin-badge ${decisionClass}">${escapeHtml(p.decision || "pending")}</span>
+              </div>
+            </div>
+            <div class="admin-review-row">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="button ${p.decision === "passed" ? "" : "outline-dark"}" data-act="pass" data-id="${p.id}">Passed</button>
+                <button type="button" class="button ${p.decision === "rejected" ? "" : "outline-dark"}" data-act="reject" data-id="${p.id}" style="${p.decision === "rejected" ? "background:#b42318;" : ""}">Rejected</button>
+                ${p.deleted ? `<button type="button" class="button outline-dark" data-act="restore" data-id="${p.id}">Restore</button>` : ""}
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <label style="font-size:13px;color:var(--muted);">Rank (0–100)
+                  <input type="number" min="0" max="100" value="${p.rankScore ?? ""}" data-score-for="${p.id}" style="width:76px;margin-left:6px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;">
+                </label>
+                <button type="button" class="button outline-dark" data-act="save-review" data-id="${p.id}">Save Review</button>
+              </div>
+            </div>
+            <textarea data-feedback-for="${p.id}" rows="2" placeholder="Write feedback for this team..." style="width:100%;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;">${escapeHtml(p.feedback || "")}</textarea>
+          </div>
+        `;
+      }).join("");
+
+      pitchesList.querySelectorAll("button[data-act]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.id;
+          const act = btn.dataset.act;
+          if (act === "pass") reviewPitch(id, { decision: "passed" });
+          if (act === "reject") reviewPitch(id, { decision: "rejected" });
+          if (act === "restore") restorePitch(id);
+          if (act === "save-review") {
+            const score = pitchesList.querySelector(`[data-score-for="${id}"]`)?.value;
+            const feedback = pitchesList.querySelector(`[data-feedback-for="${id}"]`)?.value || "";
+            reviewPitch(id, { rankScore: score === "" ? null : Number(score), feedback });
+          }
+        });
+      });
+    }
+
+    document.querySelectorAll("#pitchFilters button[data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentPitchFilter = btn.dataset.filter;
+        document.querySelectorAll("#pitchFilters button").forEach((b) => {
+          b.classList.toggle("outline-dark", b !== btn);
+        });
+        renderPitches();
+      });
+    });
+
+    function renderOverview(data) {
+      const pitches = data.pitches || [];
+      allPitchesCache = pitches;
+      const users = data.users || [];
+      const schools = data.schools || [];
+      const inquiries = data.inquiries || [];
+      const feedbackEntries = data.feedback || [];
+
+      const passed = pitches.filter((p) => p.decision === "passed").length;
+      const rejected = pitches.filter((p) => p.decision === "rejected").length;
+      const deleted = pitches.filter((p) => p.deleted).length;
+      const submitted = pitches.filter((p) => p.status === "submitted" && !p.deleted).length;
+
+      statsEl.innerHTML = [
+        ["Users", users.length],
+        ["Pitches", pitches.length - deleted],
+        ["Submitted", submitted],
+        ["Passed", passed],
+        ["Rejected", rejected],
+        ["Deleted", deleted],
+        ["Schools", schools.length],
+        ["Inquiries", inquiries.length],
+        ["Feedback", feedbackEntries.length],
+      ].map(([label, val]) => `<div class="admin-stat"><strong>${val}</strong><span>${label}</span></div>`).join("");
+
+      // Pitches filtered and sorted by rankScore descending
+      renderPitches();
+
+      // Users
+      usersBody.innerHTML = users.map((u) => `
+        <tr>
+          <td>${escapeHtml(u.name)}</td>
+          <td>${escapeHtml(u.email)}</td>
+          <td>${escapeHtml(u.grade || "—")}</td>
+          <td>${escapeHtml(u.school || "—")}</td>
+          <td>${escapeHtml(u.role)}</td>
+          <td>${u.pitchId ? "Yes" : "No"}</td>
+        </tr>
+      `).join("");
+
+      // Schools
+      schoolsList.innerHTML = schools.length
+        ? schools.map((s) => `<div class="admin-card" style="display:flex;justify-content:space-between;align-items:center;"><strong>${escapeHtml(s.name)}</strong><span class="portal-status-badge">${s.count} student(s)</span></div>`).join("")
+        : `<p class="portal-card-sub">No schools recorded yet.</p>`;
+
+      // Inquiries
+      inquiriesList.innerHTML = inquiries.length
+        ? inquiries.map((inq) => `
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>${escapeHtml(inq.organization)}</h3>
+                <p class="portal-card-sub">${escapeHtml(inq.name)} • ${escapeHtml(inq.email)} • ${escapeHtml(inq.partnership_interest)}</p>
+              </div>
+            </div>
+            <p style="margin:6px 0 0;font-size:14px;color:var(--ink);">${escapeHtml(inq.message || "No message provided.")}</p>
+          </div>
+        `).join("")
+        : `<p class="portal-card-sub">No sponsor inquiries yet.</p>`;
+
+      // Feedback
+      feedbackList.innerHTML = feedbackEntries.length
+        ? feedbackEntries.map((fb) => `
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>${escapeHtml(fb.name || "Participant")}</h3>
+                <p class="portal-card-sub">${escapeHtml(fb.email)}</p>
+              </div>
+              <span class="portal-status-badge">${escapeHtml(fb.rating)} / 5</span>
+            </div>
+            ${fb.enjoyed ? `<p style="margin:8px 0 4px;font-size:14px;"><strong>Concrete milestone:</strong> ${escapeHtml(fb.enjoyed)}</p>` : ""}
+            ${fb.improve ? `<p style="margin:4px 0;font-size:14px;"><strong>Biggest challenge &amp; adaptation:</strong> ${escapeHtml(fb.improve)}</p>` : ""}
+            ${fb.comments ? `<p style="margin:4px 0 0;font-size:14px;"><strong>Next-year recommendation:</strong> ${escapeHtml(fb.comments)}</p>` : ""}
+          </div>
+        `).join("")
+        : `<p class="portal-card-sub">No competition feedback submitted yet.</p>`;
+    }
+
+    async function loadAdmin() {
+      errorEl.hidden = true;
+      const res = await fetch("/api/admin/overview");
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not load admin data.");
+      renderOverview(body);
+    }
+
+    document.querySelectorAll(".portal-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.tab;
+        document.querySelectorAll(".portal-tab").forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle("active", active);
+          t.setAttribute("aria-selected", String(active));
+        });
+        document.querySelectorAll(".admin-section").forEach((sec) => {
+          sec.hidden = sec.id !== `admin-${target}`;
+        });
+      });
+    });
+
+    document.getElementById("refreshAdminBtn").addEventListener("click", loadAdmin);
+    loadAdmin();
+  </script>
+</body>
+</html>

@@ -1,17 +1,896 @@
-{% extends "base.html" %}
-{% block title %}Portal — Magnitudo{% endblock %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta
+    name="description"
+    content="Participant portal for the Magnitudo Business Pitch Competition."
+  >
+  <title>My Pitch — Magnitudo</title>
 
-{% block header_action %}
-<form method="post" action="{{ url_for('logout') }}" class="header-button">
-  <button type="submit" class="button button-dark">Sign out</button>
-</form>
-{% endblock %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=DM+Serif+Display&display=swap"
+  >
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
 
-{% block content %}
-<section class="container" style="padding-block: 4.5rem 6rem;">
-  <p class="eyebrow">COMPETITOR PORTAL</p>
-  <h1>Welcome, {{ user.name or user.email }}</h1>
-  <p>Signed in as <strong>{{ user.email }}</strong> ({{ user.role }}).</p>
-  <p>The proposal submission editor is the next step.</p>
-</section>
-{% endblock %}
+<body>
+  <main class="site-shell">
+    <section class="hero panel portal-hero">
+      <nav class="nav" aria-label="Main navigation">
+        <a class="brand" href="{{ url_for('home') }}">
+          Magnitudo
+        </a>
+
+        <div class="nav-actions">
+          <div class="nav-account" id="navAccount">
+            <button
+              type="button"
+              class="button outline nav-account-toggle"
+              id="accountToggle"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="accountDropdown"
+            >
+              {{ user.name or user.email }}
+              <span aria-hidden="true">▾</span>
+            </button>
+            <div class="nav-account-dropdown" id="accountDropdown" role="menu" hidden>
+              <a class="nav-account-item" href="{{ url_for('portal') }}" role="menuitem">Account</a>
+              <form action="{{ url_for('logout') }}" method="POST">
+                <button class="nav-account-item nav-account-logout" type="submit" role="menuitem">Log Out</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <div class="portal-wrap">
+        <!-- Loading state -->
+        <div class="portal-card portal-main-card" id="portalLoading">
+          <p class="portal-card-sub" style="margin:0;">Loading your pitch...</p>
+        </div>
+
+        <!-- Empty state: Create or Join Pitch -->
+        <div class="portal-card portal-main-card" id="portalEmpty" hidden>
+          <div class="portal-header-row">
+            <div>
+              <h1>Welcome, {{ user.name or user.email }}.</h1>
+              <p class="portal-card-sub">You can be part of one pitch at a time. Start a new pitch or join an existing team with an invite code.</p>
+            </div>
+          </div>
+          <div class="portal-action-row" style="flex-wrap:wrap;gap:12px;">
+            <button type="button" class="button" id="openCreatePitchBtn">Create New Pitch</button>
+            <button type="button" class="button outline-dark" id="openJoinPitchBtn">Join Existing Pitch</button>
+          </div>
+        </div>
+
+        <!-- Active Pitch view -->
+        <div class="portal-card portal-main-card" id="portalActive" hidden>
+          <div class="portal-header-row">
+            <div>
+              <h1 id="portalPitchHeading">Untitled Pitch</h1>
+              <p class="portal-card-sub">Edit each section below. Changes are saved to your pitch.</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span class="portal-status-badge" id="portalStatusBadge">Draft</span>
+              <button type="button" class="button outline-dark" id="deletePitchBtn" hidden>Delete Pitch</button>
+              <button type="button" class="button outline-dark" id="leavePitchBtn" hidden>Leave Team</button>
+            </div>
+          </div>
+
+          <!-- Progress bar -->
+          <div class="portal-progress-wrap" aria-label="Pitch completion progress">
+            <div class="portal-progress-track" role="progressbar" id="portalProgressBar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+              <div class="portal-progress-fill" id="portalProgressFill" style="width: 0%"></div>
+            </div>
+            <div class="portal-step-labels">
+              <span id="stepDetails" class="active">1. Pitch Details</span>
+              <span id="stepQuestions">2. Questions</span>
+              <span id="stepFeedback">3. Feedback</span>
+              <span id="stepSubmit">4. Final Submit</span>
+            </div>
+          </div>
+
+          <div class="portal-locked-banner" id="lockedBanner" hidden>
+            <strong>Pitch submitted.</strong> You can no longer edit this pitch, but you can still view all of your details and feedback below.
+          </div>
+
+          <p id="portalError" style="color:#b42318;margin:0 0 14px;font-size:.9rem;" hidden></p>
+
+          <!-- Section tabs -->
+          <div class="portal-tabs" role="tablist" aria-label="Pitch sections">
+            <button type="button" class="portal-tab active" data-tab="details" role="tab" aria-selected="true">Pitch Details</button>
+            <button type="button" class="portal-tab" data-tab="questions" role="tab" aria-selected="false">Questions</button>
+            <button type="button" class="portal-tab" data-tab="feedback" role="tab" aria-selected="false">Feedback</button>
+          </div>
+
+          <!-- 1. Pitch Details -->
+          <section class="portal-section" id="section-details" role="tabpanel">
+            <form id="detailsForm" class="action-form">
+              <div class="form-grid">
+                <label class="field full">
+                  Pitch title
+                  <input type="text" id="pitchTitle" name="pitchTitle" placeholder="Enter your business idea title" required>
+                </label>
+
+                <label class="field full">
+                  Category
+                  <select id="pitchCategory" name="category">
+                    <option value="">Select a category</option>
+                    <option>Technology &amp; Software</option>
+                    <option>Sustainability &amp; Climate</option>
+                    <option>Health &amp; Wellness</option>
+                    <option>Consumer Products</option>
+                    <option>Social Impact</option>
+                  </select>
+                </label>
+
+                <div class="field full">
+                  <span>Team members</span>
+                  <div class="team-box">
+                    <ul class="team-list" id="teamList"></ul>
+
+                    <div class="team-add-row" id="teamAddRow" hidden>
+                      <input type="email" id="teamEmailInput" placeholder="Invite collaborator by account email">
+                      <button type="button" class="button outline-dark" id="addMemberBtn">Send invite</button>
+                    </div>
+                    <span class="portal-saved-msg" id="inviteMsg" hidden></span>
+                  </div>
+                </div>
+
+                <div class="field full portal-action-row">
+                  <button class="button" type="submit" id="saveDetailsBtn">Save Pitch Details</button>
+                  <span class="portal-saved-msg" id="detailsSavedMsg" hidden>Saved</span>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <!-- 2. Questions -->
+          <section class="portal-section" id="section-questions" role="tabpanel" hidden>
+            <form id="questionsForm" class="action-form">
+              <div class="form-grid">
+                <label class="field full">
+                  What problem are you solving?
+                  <textarea id="qProblem" rows="3" placeholder="Describe the problem and who experiences it." required></textarea>
+                </label>
+
+                <label class="field full">
+                  What is your solution?
+                  <textarea id="qSolution" rows="3" placeholder="Explain your product or service." required></textarea>
+                </label>
+
+                <label class="field full">
+                  Who is your target market?
+                  <textarea id="qMarket" rows="3" placeholder="Describe your ideal customers." required></textarea>
+                </label>
+
+                <label class="field full">
+                  How will your business make money or sustain itself?
+                  <textarea id="qModel" rows="3" placeholder="Outline your revenue or business model." required></textarea>
+                </label>
+
+                <label class="field full">
+                  Pitch deck link (Google Slides, Canva, or PDF URL)
+                  <input type="url" id="deckUrl" placeholder="https://docs.google.com/presentation/...">
+                </label>
+
+                <div class="field full portal-action-row">
+                  <button class="button" type="submit" id="saveQuestionsBtn">Save Questions</button>
+                  <span class="portal-saved-msg" id="questionsSavedMsg" hidden>Saved</span>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <!-- 3. Feedback -->
+          <section class="portal-section" id="section-feedback" role="tabpanel" hidden>
+            <form id="competitionFeedbackForm" class="action-form">
+              <div class="form-grid">
+                <label class="field full">
+                  Overall, how impactful was Magnitudo on your entrepreneurial growth?
+                  <select id="fbRating" required>
+                    <option value="">Select a rating</option>
+                    <option value="5">5 — Transformative</option>
+                    <option value="4">4 — Very impactful</option>
+                    <option value="3">3 — Moderately impactful</option>
+                    <option value="2">2 — Slightly impactful</option>
+                    <option value="1">1 — Not impactful</option>
+                  </select>
+                </label>
+
+                <label class="field full">
+                  What concrete progress or milestone did your team achieve through this competition?
+                  <textarea id="fbEnjoyed" rows="3" placeholder="e.g. customer interviews, prototype, waitlist signups, first revenue, or a sharpened business model."></textarea>
+                </label>
+
+                <label class="field full">
+                  Which part of building or pitching challenged your thinking the most, and how did you adapt?
+                  <textarea id="fbImprove" rows="3" placeholder="Reflect on the hardest assumption you tested or the biggest pivot you made."></textarea>
+                </label>
+
+                <label class="field full">
+                  What specific resource, mentorship, or structural change would raise the quality of next year's competition?
+                  <textarea id="fbComments" rows="2" placeholder="Optional"></textarea>
+                </label>
+
+                <div class="field full portal-action-row">
+                  <button class="button" type="submit" id="submitFeedbackBtn">Submit Reflection</button>
+                  <span class="portal-saved-msg" id="feedbackSavedMsg" hidden>Thank you for your feedback!</span>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <!-- Final Submit Footer -->
+          <div class="portal-submit-footer">
+            <p class="portal-card-sub" id="submitHint">Complete Pitch Details and Questions to unlock Final Submit.</p>
+            <button type="button" class="button" id="finalSubmitBtn" disabled>Final Submit</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Create New Pitch Modal -->
+  <div class="modal" id="createPitchModal" role="dialog" aria-modal="true" aria-labelledby="createPitchTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="createPitchTitle">Create a new pitch.</h2>
+          <p class="body-copy">Start your pitch with a title and category. You can edit it anytime before submitting.</p>
+        </div>
+        <button class="close-modal" data-close="createPitchModal" aria-label="Close">✕</button>
+      </div>
+      <form id="createPitchForm" class="action-form">
+        <div class="form-grid">
+          <label class="field full">
+            Pitch title
+            <input type="text" id="newPitchTitle" placeholder="Enter your business idea title" required>
+          </label>
+          <label class="field full">
+            Category
+            <select id="newPitchCategory" required>
+              <option value="">Select a category</option>
+              <option>Technology &amp; Software</option>
+              <option>Sustainability &amp; Climate</option>
+              <option>Health &amp; Wellness</option>
+              <option>Consumer Products</option>
+              <option>Social Impact</option>
+            </select>
+          </label>
+          <p id="createPitchError" class="field full" style="color:#b42318;margin:0;font-size:.9rem;" hidden></p>
+          <div class="field full">
+            <button class="button" type="submit" id="createPitchSubmitBtn">Create Pitch</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Join Existing Pitch Modal -->
+  <div class="modal" id="joinPitchModal" role="dialog" aria-modal="true" aria-labelledby="joinPitchTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="joinPitchTitle">Join an existing pitch.</h2>
+          <p class="body-copy">Enter the 6-digit invite code sent to your email by the pitch creator.</p>
+        </div>
+        <button class="close-modal" data-close="joinPitchModal" aria-label="Close">✕</button>
+      </div>
+      <form id="joinPitchForm" class="action-form">
+        <div class="form-grid">
+          <label class="field full">
+            Invite code
+            <input type="text" id="joinCodeInput" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" required>
+          </label>
+          <p id="joinPitchError" class="field full" style="color:#b42318;margin:0;font-size:.9rem;" hidden></p>
+          <div class="field full">
+            <button class="button" type="submit" id="joinPitchSubmitBtn">Join Pitch</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Pitch Confirmation Modal -->
+  <div class="modal" id="deletePitchModal" role="dialog" aria-modal="true" aria-labelledby="deletePitchModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="deletePitchModalTitle">Delete this pitch?</h2>
+          <p class="body-copy">
+            This will remove the pitch from your team's portal. To confirm, type <strong id="deletePitchNameHint"></strong> below.
+          </p>
+        </div>
+        <button class="close-modal" data-close="deletePitchModal" aria-label="Close">✕</button>
+      </div>
+      <form id="deletePitchForm" class="action-form">
+        <div class="form-grid">
+          <label class="field full">
+            Confirm pitch title
+            <input type="text" id="deletePitchConfirmInput" autocomplete="off" placeholder="Type the pitch title to confirm" required>
+          </label>
+          <p id="deletePitchError" class="field full" style="color:#b42318;margin:0;font-size:.9rem;" hidden></p>
+          <div class="field full portal-action-row">
+            <button class="button" type="submit" id="confirmDeletePitchBtn" style="background:#b42318;" disabled>Delete Pitch</button>
+            <button class="button outline-dark close-modal" type="button" data-close="deletePitchModal">Cancel</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  <script>
+    const loadingCard = document.getElementById("portalLoading");
+    const emptyCard = document.getElementById("portalEmpty");
+    const activeCard = document.getElementById("portalActive");
+    const portalError = document.getElementById("portalError");
+
+    const heading = document.getElementById("portalPitchHeading");
+    const statusBadge = document.getElementById("portalStatusBadge");
+    const deletePitchBtn = document.getElementById("deletePitchBtn");
+    const leavePitchBtn = document.getElementById("leavePitchBtn");
+    const progressBar = document.getElementById("portalProgressBar");
+    const progressFill = document.getElementById("portalProgressFill");
+    const lockedBanner = document.getElementById("lockedBanner");
+    const submitHint = document.getElementById("submitHint");
+    const finalSubmitBtn = document.getElementById("finalSubmitBtn");
+
+    const titleInput = document.getElementById("pitchTitle");
+    const categoryInput = document.getElementById("pitchCategory");
+    const teamList = document.getElementById("teamList");
+    const teamAddRow = document.getElementById("teamAddRow");
+    const teamEmailInput = document.getElementById("teamEmailInput");
+    const addMemberBtn = document.getElementById("addMemberBtn");
+    const inviteMsg = document.getElementById("inviteMsg");
+
+    const qProblem = document.getElementById("qProblem");
+    const qSolution = document.getElementById("qSolution");
+    const qMarket = document.getElementById("qMarket");
+    const qModel = document.getElementById("qModel");
+    const deckUrlInput = document.getElementById("deckUrl");
+
+    let currentPitch = null;
+
+    function showError(msg, el = portalError) {
+      el.textContent = msg;
+      el.hidden = false;
+    }
+
+    function clearError(el = portalError) {
+      el.hidden = true;
+    }
+
+    function flashMsg(el, text) {
+      el.textContent = text;
+      el.hidden = false;
+      window.setTimeout(() => { el.hidden = true; }, 2200);
+    }
+
+    function detailsComplete(p) {
+      return Boolean((p.title || "").trim() && (p.category || "").trim());
+    }
+
+    function questionsComplete(p) {
+      const q = p.questions || {};
+      return Boolean(
+        (q.problem || "").trim() &&
+        (q.solution || "").trim() &&
+        (q.market || "").trim() &&
+        (q.model || "").trim()
+      );
+    }
+
+    function renderPitch(pitch) {
+      currentPitch = pitch;
+      loadingCard.hidden = true;
+      clearError();
+
+      if (!pitch) {
+        emptyCard.hidden = false;
+        activeCard.hidden = true;
+        return;
+      }
+
+      emptyCard.hidden = true;
+      activeCard.hidden = false;
+
+      const isSubmitted = pitch.status === "submitted";
+      heading.textContent = pitch.title || "Untitled Pitch";
+      titleInput.value = pitch.title || "";
+      categoryInput.value = pitch.category || "";
+      qProblem.value = pitch.questions?.problem || "";
+      qSolution.value = pitch.questions?.solution || "";
+      qMarket.value = pitch.questions?.market || "";
+      qModel.value = pitch.questions?.model || "";
+      deckUrlInput.value = pitch.deckUrl || "";
+
+      deletePitchBtn.hidden = !pitch.isOwner;
+      leavePitchBtn.hidden = pitch.isOwner;
+      teamAddRow.hidden = !pitch.isOwner || isSubmitted;
+
+      // Render team members
+      teamList.innerHTML = "";
+      (pitch.members || []).forEach((m) => {
+        const li = document.createElement("li");
+        li.className = "team-member";
+        const info = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = m.name || m.email;
+        const sub = document.createElement("span");
+        sub.textContent = m.email;
+        info.append(strong, sub);
+        li.appendChild(info);
+
+        const right = document.createElement("div");
+        right.style.display = "flex";
+        right.style.alignItems = "center";
+        right.style.gap = "10px";
+        const badge = document.createElement("span");
+        badge.className = "team-role";
+        badge.textContent = m.role;
+        right.appendChild(badge);
+
+        if (pitch.isOwner && m.role !== "Owner" && !isSubmitted) {
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "team-remove-btn";
+          rm.textContent = "Remove";
+          rm.addEventListener("click", async () => {
+            const res = await fetch("/api/pitch/members/remove", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ uid: m.uid }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) return showError(body.error || "Could not remove member.");
+            // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+          });
+          right.appendChild(rm);
+        }
+        li.appendChild(right);
+        teamList.appendChild(li);
+      });
+
+      const dDone = detailsComplete(pitch);
+      const qDone = questionsComplete(pitch);
+      let pct = 0;
+      if (dDone) pct += 40;
+      if (qDone) pct += 40;
+      if (isSubmitted) pct = 100;
+
+      progressFill.style.width = `${pct}%`;
+      progressBar.setAttribute("aria-valuenow", String(pct));
+      document.getElementById("stepDetails").classList.toggle("done", dDone);
+      document.getElementById("stepQuestions").classList.toggle("done", qDone);
+      document.getElementById("stepSubmit").classList.toggle("done", isSubmitted);
+
+      document.querySelectorAll(".portal-section input, .portal-section select, .portal-section textarea, #saveDetailsBtn, #saveQuestionsBtn").forEach((el) => {
+        el.disabled = isSubmitted;
+      });
+
+      if (isSubmitted) {
+        statusBadge.textContent = "Submitted";
+        lockedBanner.hidden = false;
+        finalSubmitBtn.disabled = true;
+        finalSubmitBtn.textContent = "Submitted";
+        submitHint.textContent = "This pitch has been finalized and is now read-only.";
+      } else {
+        statusBadge.textContent = "Draft";
+        lockedBanner.hidden = true;
+        const ready = dDone && qDone;
+        finalSubmitBtn.disabled = !ready;
+        finalSubmitBtn.textContent = "Final Submit";
+        submitHint.textContent = ready
+          ? "Ready! Once you click Final Submit, you will no longer be able to edit your pitch."
+          : "Complete Pitch Details and Questions to unlock Final Submit.";
+      }
+    }
+
+    async function loadPitch() {
+      const res = await fetch("/api/pitch");
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        loadingCard.hidden = true;
+        emptyCard.hidden = false;
+        return;
+      }
+      renderPitch(body.pitch);
+    }
+
+    // Modal open buttons
+    document.getElementById("openCreatePitchBtn").addEventListener("click", () => {
+      document.getElementById("createPitchModal").classList.add("open");
+      document.body.classList.add("locked");
+    });
+    document.getElementById("openJoinPitchBtn").addEventListener("click", () => {
+      document.getElementById("joinPitchModal").classList.add("open");
+      document.body.classList.add("locked");
+    });
+
+    // Create Pitch
+    document.getElementById("createPitchForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("createPitchError");
+      errEl.hidden = true;
+      const res = await fetch("/api/pitch/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: document.getElementById("newPitchTitle").value.trim(),
+          category: document.getElementById("newPitchCategory").value,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not create pitch.", errEl);
+      document.getElementById("createPitchModal").classList.remove("open");
+      document.body.classList.remove("locked");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Join Pitch
+    document.getElementById("joinPitchForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("joinPitchError");
+      errEl.hidden = true;
+      const res = await fetch("/api/pitch/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: document.getElementById("joinCodeInput").value.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not join pitch.", errEl);
+      document.getElementById("joinPitchModal").classList.remove("open");
+      document.body.classList.remove("locked");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Tabs
+    document.querySelectorAll(".portal-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.tab;
+        document.querySelectorAll(".portal-tab").forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle("active", active);
+          t.setAttribute("aria-selected", String(active));
+        });
+        document.querySelectorAll(".portal-section").forEach((sec) => {
+          sec.hidden = sec.id !== `section-${target}`;
+        });
+      });
+    });
+
+    // Invite member by email
+    addMemberBtn.addEventListener("click", async () => {
+      clearError();
+      const email = teamEmailInput.value.trim().toLowerCase();
+      if (!email || !email.includes("@")) return showError("Enter a valid email address.");
+      addMemberBtn.disabled = true;
+      const res = await fetch("/api/pitch/invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const body = await res.json().catch(() => ({}));
+      addMemberBtn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not send invite.");
+      teamEmailInput.value = "";
+      flashMsg(inviteMsg, `Invite code emailed to ${email}`);
+    });
+
+    // Save Pitch Details
+    document.getElementById("detailsForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const res = await fetch("/api/pitch/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: titleInput.value.trim(),
+          category: categoryInput.value,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not save details.");
+      flashMsg(document.getElementById("detailsSavedMsg"), "Saved");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Save Questions
+    document.getElementById("questionsForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const res = await fetch("/api/pitch/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deckUrl: deckUrlInput.value.trim(),
+          questions: {
+            problem: qProblem.value.trim(),
+            solution: qSolution.value.trim(),
+            market: qMarket.value.trim(),
+            model: qModel.value.trim(),
+          },
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not save questions.");
+      flashMsg(document.getElementById("questionsSavedMsg"), "Saved");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Final Submit
+    finalSubmitBtn.addEventListener("click", async () => {
+      const ok = window.confirm(
+        "Are you sure you want to submit? Once submitted, you will not be able to edit your pitch anymore."
+      );
+      if (!ok) return;
+      const res = await fetch("/api/pitch/submit", { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not submit pitch.");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Delete Pitch (creator — type pitch title to confirm)
+    const deletePitchModal = document.getElementById("deletePitchModal");
+    const deletePitchNameHint = document.getElementById("deletePitchNameHint");
+    const deletePitchConfirmInput = document.getElementById("deletePitchConfirmInput");
+    const confirmDeletePitchBtn = document.getElementById("confirmDeletePitchBtn");
+    const deletePitchError = document.getElementById("deletePitchError");
+
+    deletePitchBtn.addEventListener("click", () => {
+      if (!currentPitch) return;
+      deletePitchError.hidden = true;
+      deletePitchNameHint.textContent = currentPitch.title || "Untitled Pitch";
+      deletePitchConfirmInput.value = "";
+      confirmDeletePitchBtn.disabled = true;
+      deletePitchModal.classList.add("open");
+      document.body.classList.add("locked");
+      window.setTimeout(() => deletePitchConfirmInput.focus(), 50);
+    });
+
+    deletePitchConfirmInput.addEventListener("input", () => {
+      const expected = (currentPitch?.title || "Untitled Pitch").trim();
+      confirmDeletePitchBtn.disabled = deletePitchConfirmInput.value.trim() !== expected;
+    });
+
+    document.getElementById("deletePitchForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!currentPitch) return;
+      deletePitchError.hidden = true;
+      const res = await fetch("/api/pitch", { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not delete pitch.", deletePitchError);
+      deletePitchModal.classList.remove("open");
+      document.body.classList.remove("locked");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Leave Team (collaborator)
+    leavePitchBtn.addEventListener("click", async () => {
+      const ok = window.confirm("Leave this team? You can create or join another pitch afterward.");
+      if (!ok) return;
+      const res = await fetch("/api/pitch/leave", { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(body.error || "Could not leave team.");
+      // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+    });
+
+    // Submit Competition Feedback
+    document.getElementById("competitionFeedbackForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const btn = document.getElementById("submitFeedbackBtn");
+      btn.disabled = true;
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rating: document.getElementById("fbRating").value,
+          enjoyed: document.getElementById("fbEnjoyed").value.trim(),
+          improve: document.getElementById("fbImprove").value.trim(),
+          comments: document.getElementById("fbComments").value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!res.ok) return showError(body.error || "Could not submit feedback.");
+      e.target.reset();
+      flashMsg(document.getElementById("feedbackSavedMsg"), "Thank you for your feedback!");
+    });
+
+    loadPitch();
+  </script>
+</body>
+</html>

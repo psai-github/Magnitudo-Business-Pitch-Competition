@@ -1,41 +1,9 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isAdmin() {
-      return isSignedIn() && request.auth.token.admin == true;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
-    // User profiles: owners can read/create/update their own non-privileged fields.
-    // Nobody can self-assign role == "admin".
-    match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId)
-                    && request.resource.data.role == 'participant';
-      allow update: if (isOwner(userId)
-                        && request.resource.data.role == resource.data.role)
-                    || isAdmin();
-      allow delete: if isAdmin();
-    }
-
-    // Pitch proposals: owners manage their own drafts/submissions; admins can view & grade all.
-    match /proposals/{proposalId} {
-      allow read: if isAdmin()
-                  || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
-      allow create: if isSignedIn()
-                    && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isAdmin()
-                    || (isSignedIn()
-                        && resource.data.ownerUid == request.auth.uid
-                        && request.resource.data.ownerUid == resource.data.ownerUid);
-      allow delete: if isAdmin();
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

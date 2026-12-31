@@ -37,11 +37,32 @@
         </div> -->
 
         <div class="nav-actions">
-          <button class="button outline sponsor-trigger">Become a sponsor</button>
-          <button class="button submit-trigger">
-           
-            Submit pitch
-          </button>
+          {% if session.get("user") %}
+            <div class="nav-account" id="navAccount">
+              <button
+                type="button"
+                class="button outline nav-account-toggle"
+                id="accountToggle"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="accountDropdown"
+              >
+                {{ session.user.name or session.user.email }}
+                <span aria-hidden="true">▾</span>
+              </button>
+              <div class="nav-account-dropdown" id="accountDropdown" role="menu" hidden>
+                <a class="nav-account-item" href="{{ url_for('portal') }}" role="menuitem">Account</a>
+                <form action="{{ url_for('logout') }}" method="POST">
+                  <button class="nav-account-item nav-account-logout" type="submit" role="menuitem">Log Out</button>
+                </form>
+              </div>
+            </div>
+          {% else %}
+            <button class="button outline sponsor-trigger">Become a sponsor</button>
+            <button class="button submit-trigger">
+              Sign up
+            </button>
+          {% endif %}
         </div>
 
         <button
@@ -54,26 +75,19 @@
 
       <div class="hero-content">
 
-
         <h1>Magnitudo<br>Pitch Competition</h1>
         <p>Greatness starts here.</p>
 
         <div class="hero-actions">
-          <button class="button submit-trigger">Submit your pitch</button>
+          <button class="button submit-trigger">Sign up</button>
       
         </div>
+        {% if not session.get("user") %}
+          <p class="hero-signin-link">
+            Already have an account? <a href="{{ url_for('auth_page') }}">Sign in here.</a>
+          </p>
+        {% endif %}
       </div>
-
-      <section class="hero-sponsors" aria-label="Competition sponsors">
-        <div class="sponsor-logo-row">
-          <img src="{{ url_for('static', filename='images/sponsor-northstar.svg') }}" alt="Northstar">
-          <img src="{{ url_for('static', filename='images/sponsor-vertex.svg') }}" alt="Vertex Labs">
-          <img src="{{ url_for('static', filename='images/sponsor-arc.svg') }}" alt="Arc Ventures">
-          <img src="{{ url_for('static', filename='images/sponsor-foundry.svg') }}" alt="Foundry">
-          <img src="{{ url_for('static', filename='images/sponsor-summit.svg') }}" alt="Summit Company">
-          <img src="{{ url_for('static', filename='images/sponsor-brightside.svg') }}" alt="Brightside">
-        </div>
-      </section>
 
       <div class="hero-meta">
         <div class="hero-deadline">
@@ -107,6 +121,67 @@
 
     </section>
 
+    <!-- San Diego High Schools ticker -->
+    <section class="schools-ticker" aria-label="San Diego high schools">
+     
+      <div class="schools-marquee">
+        <div class="schools-track">
+          <span>Torrey Pines</span>
+          <span>Canyon Crest Academy</span>
+          <span>La Jolla</span>
+          <span>Del Norte</span>
+          <span>Westview</span>
+          <span>Poway</span>
+          <span>Scripps Ranch</span>
+          <span>Mt. Carmel</span>
+          <span>Rancho Bernardo</span>
+          <span>Cathedral Catholic</span>
+          <span>Francis Parker</span>
+          <span>The Bishop's School</span>
+          <span>Coronado</span>
+          <span>Point Loma</span>
+          <span>Eastlake</span>
+          <span>San Dieguito Academy</span>
+          <span>High Tech High</span>
+          <span>Torrey Pines</span>
+          <span>Canyon Crest Academy</span>
+          <span>La Jolla</span>
+          <span>Del Norte</span>
+          <span>Westview</span>
+          <span>Poway</span>
+          <span>Scripps Ranch</span>
+          <span>Mt. Carmel</span>
+          <span>Rancho Bernardo</span>
+          <span>Cathedral Catholic</span>
+          <span>Francis Parker</span>
+          <span>The Bishop's School</span>
+          <span>Coronado</span>
+          <span>Point Loma</span>
+          <span>Eastlake</span>
+          <span>San Dieguito Academy</span>
+          <span>High Tech High</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sponsors section -->
+    <section class="sponsors-section" id="sponsors" aria-label="Sponsors">
+      <div class="sponsors-inner">
+        <div class="sponsors-head">
+          <h2>Our Sponsors</h2>
+          <p>Partner with Magnitudo to support the next generation of student founders.</p>
+        </div>
+        <div class="sponsor-boxes-grid">
+          <a class="sponsor-box" href="{{ url_for('sponsors_page') }}">Sponsor us</a>
+          <a class="sponsor-box" href="{{ url_for('sponsors_page') }}">Sponsor us</a>
+          <a class="sponsor-box" href="{{ url_for('sponsors_page') }}">Sponsor us</a>
+          <a class="sponsor-box" href="{{ url_for('sponsors_page') }}">Sponsor us</a>
+          <a class="sponsor-box" href="{{ url_for('sponsors_page') }}">Sponsor us</a>
+          <a class="sponsor-box" href="{{ url_for('sponsors_page') }}">Sponsor us</a>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <!-- Pitch submission modal -->
@@ -120,46 +195,52 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <h2 id="submitTitle">Start your pitch.</h2>
-          <p class="body-copy">
-            For now, this form previews the first-round submission experience.
-            Full student accounts are coming next.
+          <h2 id="submitTitle">Create your account.</h2>
+          <p class="body-copy" id="submitSubtitle">
+            Sign up with your email and we will send you a 6-digit verification code.
           </p>
         </div>
         <button class="close-modal" data-close="submitModal" aria-label="Close">✕</button>
       </div>
 
-      <form class="action-form">
-        <div class="form-grid">
-          <label class="field">First name<input type="text" required></label>
-          <label class="field">Last name<input type="text" required></label>
-          <label class="field full">School email<input type="email" required></label>
+      <form id="submitForm" class="action-form">
+        <div class="form-grid" id="signupStep1">
+          <label class="field">First name<input type="text" name="firstName" required></label>
+          <label class="field">Last name<input type="text" name="lastName" required></label>
+          <label class="field full">Email<input type="email" name="email" autocomplete="email" required></label>
+          <label class="field full">Password<input type="password" name="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" required></label>
           <label class="field full">
-            Pitch title
-            <input type="text" placeholder="You can change this later" required>
-          </label>
-          <label class="field">
             Grade
-            <select>
+            <select name="grade">
               <option>9th grade</option>
               <option>10th grade</option>
               <option>11th grade</option>
               <option>12th grade</option>
             </select>
           </label>
-          <label class="field">
-            Team size
-            <select>
-              <option>Solo founder</option>
-              <option>2 students</option>
-              <option>3 students</option>
-              <option>4+ students</option>
-            </select>
-          </label>
+          <p id="submitError" class="field full" style="color:#b42318;margin:0;font-size:.9rem;" hidden></p>
           <div class="field full">
-            <button class="button" type="submit">
-          
-              Create draft submission
+            <button class="button" type="submit" id="sendCodeBtn">
+              Send verification code
+            </button>
+          </div>
+        </div>
+
+        <div class="form-grid" id="signupStep2" hidden>
+          <label class="field full">
+            Verification code
+            <input type="text" id="verificationCode" name="code" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code">
+          </label>
+          <p id="verifyError" class="field full" style="color:#b42318;margin:0;font-size:.9rem;" hidden></p>
+          <div class="field full portal-action-row" style="flex-wrap:wrap;">
+            <button class="button" type="button" id="verifyCodeBtn">
+              Verify &amp; create account
+            </button>
+            <button class="button outline-dark" type="button" id="resendCodeBtn">
+              Resend code
+            </button>
+            <button class="button outline-dark" type="button" id="backToStep1Btn">
+              Back
             </button>
           </div>
         </div>
@@ -167,8 +248,8 @@
 
       <div class="success">
         <div class="check">✓</div>
-        <h2>Draft started.</h2>
-        <p>This UI is ready to connect to student accounts and submission storage.</p>
+        <h2>Account created.</h2>
+        <p>Redirecting you to your pitch portal...</p>
       </div>
     </div>
   </div>
@@ -228,7 +309,9 @@
     </div>
   </div>
 
+  <script id="firebase-config-data" type="application/json">{{ firebase_config | tojson }}</script>
   <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  <script type="module" src="{{ url_for('static', filename='js/pitch-signup.js') }}"></script>
   <script>
   const sponsorForm = document.getElementById('sponsorForm');
   const sponsorModal = document.getElementById('sponsorModal');
@@ -240,9 +323,16 @@
     btn.textContent = 'Sending...';
 
     try {
+      const formData = new FormData(sponsorForm);
+      await fetch('/api/sponsors/inquiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(formData.entries()))
+      }).catch(() => {});
+
       const response = await fetch(sponsorForm.action, {
         method: 'POST',
-        body: new FormData(sponsorForm),
+        body: formData,
         headers: { 'Accept': 'application/json' }
       });
 

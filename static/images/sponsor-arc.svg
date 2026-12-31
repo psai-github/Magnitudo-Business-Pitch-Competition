@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 72" role="img" aria-labelledby="title">
-  <title id="title">Arc Ventures placeholder logo</title>
-  <path d="M9 52c5-28 40-40 55-10" fill="none" stroke="#49392c" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="61" cy="42" r="5" fill="#49392c"/>
-  <text x="80" y="37" fill="#49392c" font-family="Arial, sans-serif" font-size="24" font-weight="700">ARC</text>
-  <text x="81" y="53" fill="#77625c" font-family="Arial, sans-serif" font-size="10" letter-spacing="2.5">VENTURES</text>
-</svg>

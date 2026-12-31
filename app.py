@@ -1,6 +1,9 @@
-<<<<<<< HEAD
+import hashlib
 import os
 import secrets
+import smtplib
+import time
+from email.message import EmailMessage
 from functools import wraps
 
 from dotenv import load_dotenv
@@ -10,16 +13,18 @@ load_dotenv()
 
 # Optional Firebase Admin SDK initialization
 firebase_admin_ready = False
+db = None
 try:
     import firebase_admin
     from firebase_admin import auth as firebase_auth
-    from firebase_admin import credentials
+    from firebase_admin import credentials, firestore
 
     cred_path = os.getenv("FIREBASE_CREDENTIALS_PATH")
     if cred_path and os.path.exists(cred_path):
         if not firebase_admin._apps:
             cred = credentials.Certificate(cred_path)
             firebase_admin.initialize_app(cred)
+        db = firestore.client()
         firebase_admin_ready = True
 except Exception as exc:
     print(f"[WARN] Firebase Admin SDK not initialized: {exc}")
@@ -51,6 +56,42 @@ def is_firebase_client_configured():
     return bool(cfg["apiKey"] and cfg["authDomain"] and cfg["projectId"])
 
 
+def send_email(to_email, subject, body):
+    host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    port = int(os.getenv("SMTP_PORT", "587"))
+    user = os.getenv("SMTP_USER", "")
+    password = os.getenv("SMTP_PASSWORD", "")
+    sender = os.getenv("EMAIL_FROM") or user
+
+    if not user or not password:
+        raise RuntimeError(
+            "Email is not configured yet. Add SMTP_USER and SMTP_PASSWORD (Gmail App Password) to .env."
+        )
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg.set_content(body)
+
+    with smtplib.SMTP(host, port) as smtp:
+        smtp.starttls()
+        smtp.login(user, password)
+        smtp.send_message(msg)
+
+
+def _hash_value(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _email_doc_id(email):
+    return _hash_value(email.strip().lower())
+
+
+def _generate_code():
+    return f"{secrets.randbelow(900000) + 100000:06d}"
+
+
 @app.after_request
 def add_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -64,6 +105,29 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         if not session.get("user"):
             return redirect(url_for("auth_page", mode="signin"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def api_login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("user"):
+            return jsonify({"error": "Authentication required."}), 401
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def api_admin_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        user = session.get("user")
+        if not user:
+            return jsonify({"error": "Authentication required."}), 401
+        if user.get("role") != "admin":
+            return jsonify({"error": "Admin access required."}), 403
         return view(*args, **kwargs)
 
     return wrapped
@@ -84,12 +148,10 @@ def admin_required(view):
 
 @app.route("/")
 def home():
-    return render_template("index.html")
+    return render_template("index.html", firebase_config=get_firebase_client_config())
 
 
-@app.route("/auth")
 @app.route("/login")
-@app.route("/signup")
 def auth_page():
     if session.get("user"):
         target = "admin_dashboard" if session["user"].get("role") == "admin" else "portal"
@@ -107,6 +169,125 @@ def auth_page():
         firebase_config=get_firebase_client_config(),
         firebase_configured=is_firebase_client_configured(),
     )
+
+
+@app.route("/api/auth/send-signup-code", methods=["POST"])
+def send_signup_code():
+    if not firebase_admin_ready or db is None:
+        return jsonify({"error": "Server Firebase is not configured."}), 503
+
+    data = request.get_json(silent=True) or {}
+    first_name = str(data.get("firstName") or "").strip()
+    last_name = str(data.get("lastName") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    grade = str(data.get("grade") or "").strip()
+
+    if not first_name or not last_name or not email or "@" not in email:
+        return jsonify({"error": "Please fill in your name and a valid email."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
+
+    try:
+        firebase_auth.get_user_by_email(email)
+        return jsonify({"error": "An account with this email already exists."}), 409
+    except firebase_auth.UserNotFoundError:
+        pass
+
+    display_name = f"{first_name} {last_name}".strip()
+    try:
+        user_record = firebase_auth.create_user(
+            email=email,
+            password=password,
+            display_name=display_name,
+            email_verified=False,
+            disabled=True,
+        )
+    except Exception as exc:
+        return jsonify({"error": f"Could not start signup: {exc}"}), 400
+
+    code = _generate_code()
+    expires_at = int(time.time()) + 600  # 10 minutes
+    db.collection("signup_codes").document(_email_doc_id(email)).set(
+        {
+            "uid": user_record.uid,
+            "email": email,
+            "firstName": first_name,
+            "lastName": last_name,
+            "grade": grade,
+            "codeHash": _hash_value(code),
+            "expiresAt": expires_at,
+        }
+    )
+
+    try:
+        send_email(
+            email,
+            "Your Magnitudo verification code",
+            f"Hi {first_name},\n\nYour Magnitudo verification code is: {code}\n\nThis code expires in 10 minutes.",
+        )
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+    return jsonify({"ok": True})
+
+
+@app.route("/api/auth/verify-signup-code", methods=["POST"])
+def verify_signup_code():
+    if not firebase_admin_ready or db is None:
+        return jsonify({"error": "Server Firebase is not configured."}), 503
+
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    code = str(data.get("code") or "").strip()
+
+    if not email or not code:
+        return jsonify({"error": "Email and verification code are required."}), 400
+
+    doc_ref = db.collection("signup_codes").document(_email_doc_id(email))
+    snap = doc_ref.get()
+    if not snap.exists:
+        return jsonify({"error": "No pending verification found for this email."}), 400
+
+    pending = snap.to_dict()
+    if int(time.time()) > int(pending.get("expiresAt", 0)):
+        doc_ref.delete()
+        return jsonify({"error": "Verification code expired. Please request a new one."}), 400
+
+    if _hash_value(code) != pending.get("codeHash"):
+        return jsonify({"error": "Invalid verification code."}), 400
+
+    display_name = f"{pending['firstName']} {pending['lastName']}".strip()
+    uid = pending.get("uid")
+    try:
+        firebase_auth.update_user(uid, email_verified=True, disabled=False)
+    except Exception as exc:
+        return jsonify({"error": f"Could not verify account: {exc}"}), 400
+
+    db.collection("users").document(uid).set(
+        {
+            "uid": uid,
+            "firstName": pending["firstName"],
+            "lastName": pending["lastName"],
+            "name": display_name,
+            "email": email,
+            "grade": pending.get("grade", ""),
+            "role": "participant",
+            "pitchId": None,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        }
+    )
+    doc_ref.delete()
+
+    session.clear()
+    session["user"] = {
+        "uid": uid,
+        "email": email,
+        "name": display_name,
+        "email_verified": True,
+        "role": "participant",
+    }
+    return jsonify({"ok": True, "redirect": url_for("portal")})
 
 
 @app.route("/api/auth/session", methods=["POST"])
@@ -135,6 +316,12 @@ def create_session():
         return jsonify({"error": "Invalid or expired authentication token."}), 401
 
     role = "admin" if decoded.get("admin") is True else "participant"
+    if role != "admin" and db is not None:
+        usnap = db.collection("users").document(decoded.get("uid")).get()
+        if usnap.exists:
+            ud = usnap.to_dict() or {}
+            if ud.get("admin") is True or ud.get("role") == "admin":
+                role = "admin"
     session.clear()
     session["user"] = {
         "uid": decoded.get("uid"),
@@ -148,6 +335,350 @@ def create_session():
     return jsonify({"ok": True, "role": role, "redirect": redirect_url})
 
 
+@app.route("/api/pitch", methods=["GET"])
+@api_login_required
+def get_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_snap = db.collection("users").document(uid).get()
+    user_data = user_snap.to_dict() if user_snap.exists else {}
+    pitch_id = user_data.get("pitchId")
+    if not pitch_id:
+        return jsonify({"pitch": None})
+
+    pitch_snap = db.collection("pitches").document(pitch_id).get()
+    if not pitch_snap.exists:
+        db.collection("users").document(uid).set({"pitchId": None}, merge=True)
+        return jsonify({"pitch": None})
+
+    pitch = pitch_snap.to_dict()
+    if pitch.get("deleted") is True:
+        db.collection("users").document(uid).set({"pitchId": None}, merge=True)
+        return jsonify({"pitch": None})
+    members = []
+    for member_uid in pitch.get("members", []):
+        msnap = db.collection("users").document(member_uid).get()
+        if msnap.exists:
+            md = msnap.to_dict()
+            members.append(
+                {
+                    "uid": member_uid,
+                    "name": md.get("name") or f"{md.get('firstName', '')} {md.get('lastName', '')}".strip() or md.get("email", ""),
+                    "email": md.get("email", ""),
+                    "role": "Owner" if member_uid == pitch.get("ownerUid") else "Collaborator",
+                }
+            )
+
+    return jsonify(
+        {
+            "pitch": {
+                "id": pitch_id,
+                "ownerUid": pitch.get("ownerUid"),
+                "title": pitch.get("title", ""),
+                "category": pitch.get("category", ""),
+                "deckUrl": pitch.get("deckUrl", ""),
+                "questions": pitch.get("questions", {}),
+                "feedback": pitch.get("feedback", ""),
+                "decision": pitch.get("decision", "pending"),
+                "rankScore": pitch.get("rankScore"),
+                "status": pitch.get("status", "draft"),
+                "isOwner": pitch.get("ownerUid") == uid,
+                "members": members,
+            }
+        }
+    )
+
+
+@app.route("/api/pitch/create", methods=["POST"])
+@api_login_required
+def create_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_ref = db.collection("users").document(uid)
+    user_snap = user_ref.get()
+    if user_snap.exists and user_snap.to_dict().get("pitchId"):
+        return jsonify({"error": "You can only be part of one pitch at a time."}), 400
+
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()
+    category = str(data.get("category") or "").strip()
+    if not title:
+        return jsonify({"error": "Pitch title is required."}), 400
+
+    pitch_ref = db.collection("pitches").document()
+    pitch_ref.set(
+        {
+            "id": pitch_ref.id,
+            "ownerUid": uid,
+            "title": title,
+            "category": category,
+            "members": [uid],
+            "questions": {"problem": "", "solution": "", "market": "", "model": ""},
+            "status": "draft",
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        }
+    )
+    user_ref.set({"pitchId": pitch_ref.id}, merge=True)
+    return jsonify({"ok": True, "pitchId": pitch_ref.id})
+
+
+@app.route("/api/pitch/update", methods=["POST"])
+@api_login_required
+def update_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_snap = db.collection("users").document(uid).get()
+    pitch_id = (user_snap.to_dict() or {}).get("pitchId") if user_snap.exists else None
+    if not pitch_id:
+        return jsonify({"error": "No pitch found."}), 404
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    pitch_snap = pitch_ref.get()
+    if not pitch_snap.exists:
+        return jsonify({"error": "Pitch not found."}), 404
+
+    pitch = pitch_snap.to_dict()
+    if uid not in pitch.get("members", []):
+        return jsonify({"error": "Forbidden."}), 403
+    if pitch.get("status") == "submitted":
+        return jsonify({"error": "This pitch has already been submitted and is locked."}), 400
+
+    data = request.get_json(silent=True) or {}
+    updates = {}
+    if "title" in data:
+        updates["title"] = str(data.get("title") or "").strip()
+    if "category" in data:
+        updates["category"] = str(data.get("category") or "").strip()
+    if "deckUrl" in data:
+        updates["deckUrl"] = str(data.get("deckUrl") or "").strip()
+    if "questions" in data and isinstance(data["questions"], dict):
+        q = data["questions"]
+        updates["questions"] = {
+            "problem": str(q.get("problem") or "").strip(),
+            "solution": str(q.get("solution") or "").strip(),
+            "market": str(q.get("market") or "").strip(),
+            "model": str(q.get("model") or "").strip(),
+        }
+
+    if updates:
+        pitch_ref.update(updates)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pitch/submit", methods=["POST"])
+@api_login_required
+def submit_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_snap = db.collection("users").document(uid).get()
+    pitch_id = (user_snap.to_dict() or {}).get("pitchId") if user_snap.exists else None
+    if not pitch_id:
+        return jsonify({"error": "No pitch found."}), 404
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    pitch = pitch_ref.get().to_dict() or {}
+    q = pitch.get("questions") or {}
+    if not pitch.get("title") or not pitch.get("category") or not all(
+        str(q.get(k) or "").strip() for k in ("problem", "solution", "market", "model")
+    ):
+        return jsonify({"error": "Complete Pitch Details and Questions before submitting."}), 400
+
+    pitch_ref.update({"status": "submitted", "submittedAt": firestore.SERVER_TIMESTAMP})
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pitch/invite", methods=["POST"])
+@api_login_required
+def invite_member():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_snap = db.collection("users").document(uid).get()
+    pitch_id = (user_snap.to_dict() or {}).get("pitchId") if user_snap.exists else None
+    if not pitch_id:
+        return jsonify({"error": "Create a pitch first."}), 400
+
+    pitch = db.collection("pitches").document(pitch_id).get().to_dict() or {}
+    if pitch.get("ownerUid") != uid:
+        return jsonify({"error": "Only the pitch creator can invite members."}), 403
+    if pitch.get("status") == "submitted":
+        return jsonify({"error": "Cannot invite members to a submitted pitch."}), 400
+
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    if not email or "@" not in email:
+        return jsonify({"error": "Enter a valid email address."}), 400
+
+    try:
+        invited_user = firebase_auth.get_user_by_email(email)
+    except firebase_auth.UserNotFoundError:
+        return jsonify({"error": "No Magnitudo account found with that email."}), 404
+
+    invited_snap = db.collection("users").document(invited_user.uid).get()
+    if invited_snap.exists and invited_snap.to_dict().get("pitchId"):
+        return jsonify({"error": "That user is already part of a pitch."}), 400
+
+    code = _generate_code()
+    db.collection("invites").document(code).set(
+        {
+            "code": code,
+            "pitchId": pitch_id,
+            "pitchTitle": pitch.get("title", "Untitled Pitch"),
+            "email": email,
+            "expiresAt": int(time.time()) + 86400,  # 24 hours
+        }
+    )
+
+    try:
+        send_email(
+            email,
+            f"You're invited to join {pitch.get('title', 'a pitch')} on Magnitudo",
+            (
+                f"Hi,\n\nYou have been invited to join the pitch \"{pitch.get('title', 'Untitled Pitch')}\" "
+                f"on Magnitudo.\n\nSign in to your account, click \"Join Existing Pitch\", and enter this code:\n\n"
+                f"{code}\n\nThis code expires in 24 hours."
+            ),
+        )
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pitch/join", methods=["POST"])
+@api_login_required
+def join_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    email = (session["user"].get("email") or "").strip().lower()
+    user_ref = db.collection("users").document(uid)
+    user_snap = user_ref.get()
+    if user_snap.exists and user_snap.to_dict().get("pitchId"):
+        return jsonify({"error": "You can only be part of one pitch at a time."}), 400
+
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code") or "").strip()
+    if not code:
+        return jsonify({"error": "Enter your invite code."}), 400
+
+    invite_ref = db.collection("invites").document(code)
+    invite_snap = invite_ref.get()
+    if not invite_snap.exists:
+        return jsonify({"error": "Invalid invite code."}), 400
+
+    invite = invite_snap.to_dict()
+    if int(time.time()) > int(invite.get("expiresAt", 0)):
+        invite_ref.delete()
+        return jsonify({"error": "This invite code has expired."}), 400
+    if invite.get("email", "").lower() != email:
+        return jsonify({"error": "This invite code was sent to a different email address."}), 403
+
+    pitch_id = invite.get("pitchId")
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    if not pitch_ref.get().exists:
+        invite_ref.delete()
+        return jsonify({"error": "This pitch no longer exists."}), 404
+
+    pitch_ref.update({"members": firestore.ArrayUnion([uid])})
+    user_ref.set({"pitchId": pitch_id}, merge=True)
+    invite_ref.delete()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pitch/members/remove", methods=["POST"])
+@api_login_required
+def remove_member():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_snap = db.collection("users").document(uid).get()
+    pitch_id = (user_snap.to_dict() or {}).get("pitchId") if user_snap.exists else None
+    if not pitch_id:
+        return jsonify({"error": "No pitch found."}), 404
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    pitch = pitch_ref.get().to_dict() or {}
+    if pitch.get("ownerUid") != uid:
+        return jsonify({"error": "Only the pitch creator can remove members."}), 403
+
+    data = request.get_json(silent=True) or {}
+    target_uid = str(data.get("uid") or "").strip()
+    if not target_uid or target_uid == uid:
+        return jsonify({"error": "Invalid member."}), 400
+
+    pitch_ref.update({"members": firestore.ArrayRemove([target_uid])})
+    db.collection("users").document(target_uid).set({"pitchId": None}, merge=True)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pitch/leave", methods=["POST"])
+@api_login_required
+def leave_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_ref = db.collection("users").document(uid)
+    user_snap = user_ref.get()
+    pitch_id = (user_snap.to_dict() or {}).get("pitchId") if user_snap.exists else None
+    if not pitch_id:
+        return jsonify({"error": "No pitch found."}), 404
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    pitch = pitch_ref.get().to_dict() or {}
+    if pitch.get("ownerUid") == uid:
+        return jsonify({"error": "The creator cannot leave. Delete the pitch instead."}), 400
+
+    pitch_ref.update({"members": firestore.ArrayRemove([uid])})
+    user_ref.set({"pitchId": None}, merge=True)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pitch", methods=["DELETE"])
+@api_login_required
+def delete_pitch():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    uid = session["user"]["uid"]
+    user_snap = db.collection("users").document(uid).get()
+    pitch_id = (user_snap.to_dict() or {}).get("pitchId") if user_snap.exists else None
+    if not pitch_id:
+        return jsonify({"error": "No pitch found."}), 404
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    pitch = pitch_ref.get().to_dict() or {}
+    if pitch.get("ownerUid") != uid:
+        return jsonify({"error": "Only the pitch creator can delete the pitch."}), 403
+
+    for member_uid in pitch.get("members", []):
+        db.collection("users").document(member_uid).set({"pitchId": None}, merge=True)
+
+    for inv in db.collection("invites").where("pitchId", "==", pitch_id).stream():
+        inv.reference.delete()
+
+    pitch_ref.update(
+        {
+            "deleted": True,
+            "deletedAt": firestore.SERVER_TIMESTAMP,
+            "deletedBy": uid,
+        }
+    )
+    return jsonify({"ok": True})
+
+
 @app.route("/logout", methods=["POST"])
 @app.route("/api/auth/logout", methods=["POST"])
 def logout():
@@ -155,6 +686,203 @@ def logout():
     if request.path == "/logout":
         return redirect(url_for("home"))
     return jsonify({"ok": True, "redirect": url_for("home")})
+
+
+@app.route("/api/feedback", methods=["POST"])
+@api_login_required
+def submit_competition_feedback():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    user = session["user"]
+    data = request.get_json(silent=True) or {}
+    rating = data.get("rating")
+    enjoyed = str(data.get("enjoyed") or "").strip()
+    improve = str(data.get("improve") or "").strip()
+    comments = str(data.get("comments") or "").strip()
+
+    try:
+        rating_int = max(1, min(5, int(rating)))
+    except Exception:
+        return jsonify({"error": "Please select a rating from 1 to 5."}), 400
+
+    db.collection("competition_feedback").add(
+        {
+            "uid": user.get("uid"),
+            "name": user.get("name") or user.get("email", ""),
+            "email": user.get("email", ""),
+            "rating": rating_int,
+            "enjoyed": enjoyed,
+            "improve": improve,
+            "comments": comments,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        }
+    )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/sponsors/inquiry", methods=["POST"])
+def create_sponsor_inquiry():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    organization = str(data.get("organization") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    interest = str(data.get("partnership_interest") or "").strip()
+    message = str(data.get("message") or "").strip()
+
+    if not name or not organization or not email:
+        return jsonify({"error": "Name, organization, and email are required."}), 400
+
+    db.collection("sponsor_inquiries").add(
+        {
+            "name": name,
+            "organization": organization,
+            "email": email,
+            "partnership_interest": interest,
+            "message": message,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        }
+    )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/overview", methods=["GET"])
+@api_admin_required
+def admin_overview():
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    users = []
+    schools_map = {}
+    users_by_uid = {}
+    for snap in db.collection("users").stream():
+        u = snap.to_dict() or {}
+        u["uid"] = snap.id
+        users_by_uid[snap.id] = u
+        school = (u.get("school") or "").strip()
+        if school:
+            schools_map[school] = schools_map.get(school, 0) + 1
+        users.append(
+            {
+                "uid": snap.id,
+                "name": u.get("name") or f"{u.get('firstName', '')} {u.get('lastName', '')}".strip() or u.get("email", ""),
+                "email": u.get("email", ""),
+                "grade": u.get("grade", ""),
+                "school": school,
+                "role": u.get("role", "participant"),
+                "pitchId": u.get("pitchId"),
+            }
+        )
+
+    pitches = []
+    for snap in db.collection("pitches").stream():
+        p = snap.to_dict() or {}
+        owner = users_by_uid.get(p.get("ownerUid"), {})
+        pitches.append(
+            {
+                "id": snap.id,
+                "title": p.get("title", "Untitled Pitch"),
+                "category": p.get("category", ""),
+                "deckUrl": p.get("deckUrl", ""),
+                "status": p.get("status", "draft"),
+                "decision": p.get("decision", "pending"),
+                "rankScore": p.get("rankScore"),
+                "feedback": p.get("feedback", ""),
+                "deleted": bool(p.get("deleted")),
+                "ownerUid": p.get("ownerUid", ""),
+                "ownerName": owner.get("name") or owner.get("email", ""),
+                "memberCount": len(p.get("members", [])),
+                "questions": p.get("questions", {}),
+            }
+        )
+
+    inquiries = []
+    for snap in db.collection("sponsor_inquiries").stream():
+        inq = snap.to_dict() or {}
+        inquiries.append(
+            {
+                "id": snap.id,
+                "name": inq.get("name", ""),
+                "organization": inq.get("organization", ""),
+                "email": inq.get("email", ""),
+                "partnership_interest": inq.get("partnership_interest", ""),
+                "message": inq.get("message", ""),
+            }
+        )
+
+    competition_feedback = []
+    for snap in db.collection("competition_feedback").stream():
+        fb = snap.to_dict() or {}
+        competition_feedback.append(
+            {
+                "id": snap.id,
+                "name": fb.get("name", ""),
+                "email": fb.get("email", ""),
+                "rating": fb.get("rating", 0),
+                "enjoyed": fb.get("enjoyed", ""),
+                "improve": fb.get("improve", ""),
+                "comments": fb.get("comments", ""),
+            }
+        )
+
+    schools = [{"name": k, "count": v} for k, v in sorted(schools_map.items(), key=lambda x: (-x[1], x[0]))]
+    return jsonify(
+        {
+            "users": users,
+            "pitches": pitches,
+            "schools": schools,
+            "inquiries": inquiries,
+            "feedback": competition_feedback,
+        }
+    )
+
+
+@app.route("/api/admin/pitch/<pitch_id>/review", methods=["POST"])
+@api_admin_required
+def admin_review_pitch(pitch_id):
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    if not pitch_ref.get().exists:
+        return jsonify({"error": "Pitch not found."}), 404
+
+    data = request.get_json(silent=True) or {}
+    updates = {}
+    if "decision" in data and data["decision"] in ("pending", "passed", "rejected"):
+        updates["decision"] = data["decision"]
+    if "rankScore" in data:
+        raw = data["rankScore"]
+        updates["rankScore"] = None if raw in ("", None) else max(0, min(100, int(raw)))
+    if "feedback" in data:
+        updates["feedback"] = str(data.get("feedback") or "").strip()
+
+    if updates:
+        pitch_ref.update(updates)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/pitch/<pitch_id>/restore", methods=["POST"])
+@api_admin_required
+def admin_restore_pitch(pitch_id):
+    if db is None:
+        return jsonify({"error": "Firestore is not configured."}), 503
+
+    pitch_ref = db.collection("pitches").document(pitch_id)
+    snap = pitch_ref.get()
+    if not snap.exists:
+        return jsonify({"error": "Pitch not found."}), 404
+
+    pitch_ref.update({"deleted": False})
+    return jsonify({"ok": True})
+
+
+@app.route("/sponsors")
+def sponsors_page():
+    return render_template("sponsors.html")
 
 
 @app.route("/portal")
@@ -171,17 +899,3 @@ def admin_dashboard():
 
 if __name__ == "__main__":
     app.run(debug=not is_production)
-=======
-from flask import Flask, render_template
-
-app = Flask(__name__)
-
-
-@app.route('/')
-def home():
-    return render_template('index.html')
-
-
-if __name__ == '__main__':
-    app.run(debug=True, port=5050)
->>>>>>> d60d722 (Initial website + signup)
